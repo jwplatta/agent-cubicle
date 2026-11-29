@@ -1,17 +1,11 @@
-.PHONY: help install install-local run
+.PHONY: help install-local test
 
 help:
-	@echo "cubicle helpers"
-	@echo ""
-	@echo "make install"
-	@echo "  Mark ./cubicle as executable"
-	@echo ""
-	@echo "make install-local"
-	@echo "  Install cubicle from this repo into the active Python environment"
-	@echo ""
-	@echo "make run AGENT=<codex|claude|copilot|gemini> PROJECT=<name>"
-	@echo "  Run the selected agent for a project"
+	@echo "make install-local  Install editable Cubicle with development and telemetry extras"
+	@echo "make test           Run tests using the project virtual environment"
 
 install-local:
-	@uv pip install -e .
-	@echo "Installed cubicle from local source"
+	uv pip install --python .venv/bin/python -e '.[dev,telemetry]'
+
+test:
+	PATH="$(CURDIR)/.venv/bin:$$PATH" .venv/bin/python -m pytest -q
