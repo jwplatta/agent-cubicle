@@ -17,17 +17,25 @@ def capture(run_dir, assignment, result):
     manifest_path = target / "manifest.json"
     if manifest_path.exists():
         return json.loads(manifest_path.read_text())
-    manifest = {"files": [], "selected_outputs": [],
-                "patch_semantics": "Before/after tracked working-tree diffs against HEAD; "
-                                   "may include pre-existing changes; excludes untracked files."}
+    manifest = {
+        "files": [],
+        "selected_outputs": [],
+        "patch_semantics": "Before/after tracked working-tree diffs against HEAD; "
+        "may include pre-existing changes; excludes untracked files.",
+    }
 
     def write(name, text):
         path = target / name
         path.parent.mkdir(parents=True, exist_ok=True)
         content = redaction.redact_text(text)
         path.write_text(content)
-        manifest["files"].append({"path": name,
-            "sha256": hashlib.sha256(content.encode()).hexdigest(), "bytes": len(content.encode())})
+        manifest["files"].append(
+            {
+                "path": name,
+                "sha256": hashlib.sha256(content.encode()).hexdigest(),
+                "bytes": len(content.encode()),
+            }
+        )
 
     write("assignment.json", json.dumps(asdict(assignment), indent=2))
     write("rubric.json", json.dumps(assignment.rubric, indent=2))
@@ -39,8 +47,13 @@ def capture(run_dir, assignment, result):
         write("before.patch", before)
     workspace = Path(assignment.workspace).expanduser().resolve()
     try:
-        diff = subprocess.run(["git", "--no-pager", "diff", "--no-ext-diff", "HEAD"],
-                               cwd=workspace, capture_output=True, text=True, timeout=10)
+        diff = subprocess.run(
+            ["git", "--no-pager", "diff", "--no-ext-diff", "HEAD"],
+            cwd=workspace,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
         manifest["after_patch_available"] = diff.returncode == 0
         if diff.returncode == 0:
             write("after.patch", diff.stdout)

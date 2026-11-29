@@ -4,8 +4,10 @@ from cubicle.agents import AgentConfig, CLIAdapter
 from cubicle.worker_models import resolve
 
 
-@pytest.mark.parametrize("backend,model", [
-    ("claude", "claude-sonnet-4-6"), ("agy", "gemini-4-carbon"), ("codex", "gpt-6.1-terra")])
+@pytest.mark.parametrize(
+    "backend,model",
+    [("claude", "claude-sonnet-4-6"), ("agy", "gemini-4-carbon"), ("codex", "gpt-6.1-terra")],
+)
 def test_user_defaults_are_explicit_low_effort(backend, model):
     config = resolve(AgentConfig(backend))
     assert config.model == model

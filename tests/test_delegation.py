@@ -15,8 +15,15 @@ from cubicle.agents import AgentConfig, Assignment
 def test_graph_independent_execution_is_replayable(monkeypatch, tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'attempts.db'}")
     store.initialize_database(engine)
-    assignment = Assignment("inspect", str(tmp_path), ("supplied context",), ("report",),
-                            ("cite evidence",), "orchestrator", AgentConfig("codex"))
+    assignment = Assignment(
+        "inspect",
+        str(tmp_path),
+        ("supplied context",),
+        ("report",),
+        ("cite evidence",),
+        "orchestrator",
+        AgentConfig("codex"),
+    )
     with Session(engine) as db, db.begin():
         attempt = store.Attempt(assignment=asdict(assignment))
         db.add(attempt)
@@ -29,9 +36,16 @@ def test_graph_independent_execution_is_replayable(monkeypatch, tmp_path):
         assert "supplied context" in args[-1]
         assert env["CUBICLE_ATTEMPT_ID"] == attempt_id
         (directory / "stdout.jsonl").write_text(
-            json.dumps({"type": "item.completed", "item": {
-                "type": "agent_message", "text": "Evidence and report"}}) + "\n" +
-            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 3}}) + "\n")
+            json.dumps(
+                {
+                    "type": "item.completed",
+                    "item": {"type": "agent_message", "text": "Evidence and report"},
+                }
+            )
+            + "\n"
+            + json.dumps({"type": "turn.completed", "usage": {"input_tokens": 3}})
+            + "\n"
+        )
         return 0
 
     monkeypatch.setattr(delegation.execution, "run_redacted", fake_run)
@@ -42,6 +56,7 @@ def test_graph_independent_execution_is_replayable(monkeypatch, tmp_path):
     assert delegation.reconcile(engine, tmp_path, attempt_id) == result
     with Session(engine) as db:
         from sqlalchemy import inspect
+
         assert not {"tasks", "nodes"}.intersection(inspect(engine).get_table_names())
     with pytest.raises(ValueError, match="awaiting execution"):
         delegation.execute(engine, tmp_path, attempt_id)
@@ -75,13 +90,21 @@ def test_delegation_launches_cli_and_captures_redacted_observations(monkeypatch,
         "if '--version' in sys.argv:\n"
         "    print('fake-claude 1.0'); sys.exit(0)\n"
         "print(json.dumps({'type':'result','result':os.environ['TEST_API_KEY'],"
-        "'usage':{'input_tokens':2},'is_error':False}))\n")
+        "'usage':{'input_tokens':2},'is_error':False}))\n"
+    )
     executable.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("TEST_API_KEY", "worker-test-secret-9876")
     monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:1")
-    assignment = Assignment("inspect", str(tmp_path), ("context",), ("report",), ("evidence",),
-                            "supervisor", AgentConfig("claude", max_turns=2))
+    assignment = Assignment(
+        "inspect",
+        str(tmp_path),
+        ("context",),
+        ("report",),
+        ("evidence",),
+        "supervisor",
+        AgentConfig("claude", max_turns=2),
+    )
     result = delegation.delegate(engine, tmp_path, assignment)
     attempt_id = result["attempt_id"]
     deadline = time.monotonic() + 10

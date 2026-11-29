@@ -12,9 +12,12 @@ def normalize(backend, record, observed_at=None):
     if backend == "codex":
         item = record.get("item", {})
         if event_type.startswith("item."):
-            kind = {"agent_message": "message", "command_execution": "tool",
-                    "mcp_tool_call": "tool", "file_change": "tool"}.get(
-                        item.get("type"), "native")
+            kind = {
+                "agent_message": "message",
+                "command_execution": "tool",
+                "mcp_tool_call": "tool",
+                "file_change": "tool",
+            }.get(item.get("type"), "native")
             payload = {"phase": event_type, **item}
         elif event_type in {"turn.completed", "turn.failed", "thread.started"}:
             kind = "lifecycle"
@@ -26,10 +29,18 @@ def normalize(backend, record, observed_at=None):
         elif "hook" in event_type:
             kind = "hook"
     elif backend == "agy":
-        kind = {"message": "message", "tool_call": "tool", "tool_result": "tool",
-                "result": "lifecycle", "error": "error"}.get(event_type, "native")
-    return asdict(AgentEvent(kind, payload, backend, observed_at,
-                            "observed" if observed_at else "unavailable"))
+        kind = {
+            "message": "message",
+            "tool_call": "tool",
+            "tool_result": "tool",
+            "result": "lifecycle",
+            "error": "error",
+        }.get(event_type, "native")
+    return asdict(
+        AgentEvent(
+            kind, payload, backend, observed_at, "observed" if observed_at else "unavailable"
+        )
+    )
 
 
 def normalize_many(backend, record, observed_at=None):
@@ -42,10 +53,22 @@ def normalize_many(backend, record, observed_at=None):
             for block in content:
                 if not isinstance(block, dict):
                     continue
-                kind = {"tool_use": "tool_call", "tool_result": "tool_result",
-                        "text": "message"}.get(block.get("type"), "native")
-                events.append(asdict(AgentEvent(kind, block, backend, observed_at,
-                                  "observed" if observed_at else "unavailable")))
+                kind = {
+                    "tool_use": "tool_call",
+                    "tool_result": "tool_result",
+                    "text": "message",
+                }.get(block.get("type"), "native")
+                events.append(
+                    asdict(
+                        AgentEvent(
+                            kind,
+                            block,
+                            backend,
+                            observed_at,
+                            "observed" if observed_at else "unavailable",
+                        )
+                    )
+                )
             if events:
                 return events
     return [normalize(backend, record, observed_at)]

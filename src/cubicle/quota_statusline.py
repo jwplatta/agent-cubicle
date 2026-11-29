@@ -10,12 +10,15 @@ from pathlib import Path
 
 def record(home, payload):
     quotas = payload.get("quota") or {}
-    values = {str(name): float(data["remaining_fraction"])
-              for name, data in quotas.items() if isinstance(data, dict)
-              and not data.get("disabled", False)
-              and isinstance(data.get("remaining_fraction"), (int, float))
-              and not isinstance(data.get("remaining_fraction"), bool)
-              and 0 <= data["remaining_fraction"] <= 1}
+    values = {
+        str(name): float(data["remaining_fraction"])
+        for name, data in quotas.items()
+        if isinstance(data, dict)
+        and not data.get("disabled", False)
+        and isinstance(data.get("remaining_fraction"), (int, float))
+        and not isinstance(data.get("remaining_fraction"), bool)
+        and 0 <= data["remaining_fraction"] <= 1
+    }
     if not values:
         return False
     directory = Path(home) / "usage"

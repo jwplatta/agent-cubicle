@@ -33,8 +33,12 @@ def finish(engine, directory, session_id, status, exit_code=None, reason=None):
         if path.exists():
             record = json.loads(path.read_text())
         else:
-            record = {"status": status, "exit_code": exit_code, "reason": reason,
-                      "finished_at": store.now().isoformat()}
+            record = {
+                "status": status,
+                "exit_code": exit_code,
+                "reason": reason,
+                "finished_at": store.now().isoformat(),
+            }
             temporary = directory / "terminal.tmp"
             temporary.write_text(json.dumps(redaction.redact(record), indent=2))
             temporary.replace(path)
@@ -47,9 +51,13 @@ def finish(engine, directory, session_id, status, exit_code=None, reason=None):
 def start_monitor(home, session_id):
     directory = Path(home) / "orchestrators" / session_id
     with (directory / "monitor.log").open("a") as log:
-        subprocess.Popen([sys.executable, "-m", __name__, str(home), session_id],
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         start_new_session=True)
+        subprocess.Popen(
+            [sys.executable, "-m", __name__, str(home), session_id],
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            start_new_session=True,
+        )
 
 
 def monitor(home, session_id):
@@ -62,8 +70,13 @@ def monitor(home, session_id):
     while True:
         terminal = (directory / "terminal.json").exists()
         if not terminal and not owner_alive(directory):
-            finish(engine, directory, session_id, "interrupted",
-                   reason="Supervisor disappeared; exact CLI exit status unavailable")
+            finish(
+                engine,
+                directory,
+                session_id,
+                "interrupted",
+                reason="Supervisor disappeared; exact CLI exit status unavailable",
+            )
             terminal = True
         if terminal:
             finish(engine, directory, session_id, "interrupted")
@@ -94,13 +107,24 @@ def recover(home, engine):
             if db.get(store.OrchestratorSession, directory.name) is None:
                 if not manifest:
                     continue
-                db.add(store.OrchestratorSession(id=directory.name, backend=manifest["agent"]["backend"],
-                    config=manifest, created_at=datetime.fromisoformat(manifest["started_at"])))
+                db.add(
+                    store.OrchestratorSession(
+                        id=directory.name,
+                        backend=manifest["agent"]["backend"],
+                        config=manifest,
+                        created_at=datetime.fromisoformat(manifest["started_at"]),
+                    )
+                )
         if not (directory / "terminal.json").exists():
             if owner_alive(directory):
                 continue
-            finish(engine, directory, directory.name, "interrupted",
-                   reason="Recovered session whose supervisor is no longer running")
+            finish(
+                engine,
+                directory,
+                directory.name,
+                "interrupted",
+                reason="Recovered session whose supervisor is no longer running",
+            )
         finish(engine, directory, directory.name, "interrupted")
         export_path = directory / "export.json"
         exported = json.loads(export_path.read_text()) if export_path.exists() else {}
@@ -112,8 +136,10 @@ def wait_for_cli(executable, argv, env):
     """Keep terminal input/output attached while retaining a supervising process."""
     child = subprocess.Popen([executable, *argv], env=env)
     previous = {}
+
     def forward(number, frame):
         child.send_signal(number)
+
     for number in (signal.SIGTERM, signal.SIGHUP):
         previous[number] = signal.signal(number, forward)
     try:

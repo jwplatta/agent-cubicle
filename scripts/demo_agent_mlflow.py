@@ -30,14 +30,14 @@ from cubicle.worker_models import resolve
 
 # Deliberately questionable backtest code gives both workers identical material
 # to inspect. The demo asks them to explain issues, not modify or execute this code.
-FIXTURE = '''import pandas as pd
+FIXTURE = """import pandas as pd
 
 def backtest(close):
     returns = close.pct_change().fillna(0)
     signal = (close.shift(-1) > close).astype(float)
     pnl = signal * returns - 0.001
     return pnl
-'''
+"""
 
 # This is a deterministic format check, not a correctness judge.
 REPORT_VALIDATION = (
@@ -45,28 +45,39 @@ REPORT_VALIDATION = (
     "p=Path('review.json'); d=json.loads(p.read_text()); "
     "assert isinstance(d.get('findings'),list) and d['findings']; "
     "assert all(isinstance(x,dict) and x.get('explanation') and x.get('evidence') "
-    "and x.get('correction') for x in d['findings'])")
+    "and x.get('correction') for x in d['findings'])"
+)
 
 
 def demo_assignment(workspace, selected, session_id):
     """The same worker contract is used by direct and orchestrated modes."""
     return Assignment(
         objective="Review backtest.py for timing, look-ahead, and transaction-cost errors. "
-                  "Write review.json with a findings list; each finding must have the string "
-                  "fields explanation, evidence, and correction. Do not modify backtest.py.",
-        workspace=str(workspace), context=("Daily-close strategy review. Evaluate the code as written; "
-            "report ambiguities rather than assuming an intended execution convention.",),
+        "Write review.json with a findings list; each finding must have the string "
+        "fields explanation, evidence, and correction. Do not modify backtest.py.",
+        workspace=str(workspace),
+        context=(
+            "Daily-close strategy review. Evaluate the code as written; "
+            "report ambiguities rather than assuming an intended execution convention.",
+        ),
         outputs=("review.json", "Concise final response summarizing the findings"),
-        completion_criteria=("Findings cite source evidence and explain the causal error",
-                             "Proposed corrections specify a timing convention"),
-        orchestrator_session=session_id, comparison_case="backtest-review-v1",
-        config=selected, task_name="Review backtest timing and costs", category="review",
-        artifact_files=("review.json",))
+        completion_criteria=(
+            "Findings cite source evidence and explain the causal error",
+            "Proposed corrections specify a timing convention",
+        ),
+        orchestrator_session=session_id,
+        comparison_case="backtest-review-v1",
+        config=selected,
+        task_name="Review backtest timing and costs",
+        category="review",
+        artifact_files=("review.json",),
+    )
 
 
 def run_orchestrated(args, home, engine, base, configs, original_home):
     """Start the actual interactive orchestrator; the script does not dispatch workers."""
     from cubicle import bootstrap
+
     bootstrap.initialize(home)
     # Carry the user's chosen orchestrator into the isolated demo configuration.
     original_config = original_home / "config.yaml"
@@ -84,19 +95,36 @@ def run_orchestrated(args, home, engine, base, configs, original_home):
     for index, selected in enumerate(configs):
         workspace = home / f"worker-{index}"
         subprocess.run(["git", "clone", "--quiet", str(base), str(workspace)], check=True)
-        assignment = demo_assignment(workspace, selected, "use-your-runtime-orchestrator-session-id")
+        assignment = demo_assignment(
+            workspace, selected, "use-your-runtime-orchestrator-session-id"
+        )
         parameters = asdict(assignment)
         config = parameters.pop("config")
         for field in ("rubric", "review_of"):
             parameters.pop(field, None)
-        parameters.update(backend=config["backend"], model=config["model"],
-                          reasoning_effort=config["reasoning_effort"], max_turns=config["max_turns"],
-                          max_seconds=config["max_seconds"])
+        parameters.update(
+            backend=config["backend"],
+            model=config["model"],
+            reasoning_effort=config["reasoning_effort"],
+            max_turns=config["max_turns"],
+            max_seconds=config["max_seconds"],
+        )
         jobs.append(parameters)
     plan = home / "demo-plan.json"
-    plan.write_text(json.dumps({"assignments": jobs, "human_grading": True,
-        "check_each_completed_attempt": {"name": "report_structure", "argv": [sys.executable,
-            "-c", REPORT_VALIDATION], "rubric_version": "report-schema-v1"}}, indent=2))
+    plan.write_text(
+        json.dumps(
+            {
+                "assignments": jobs,
+                "human_grading": True,
+                "check_each_completed_attempt": {
+                    "name": "report_structure",
+                    "argv": [sys.executable, "-c", REPORT_VALIDATION],
+                    "rubric_version": "report-schema-v1",
+                },
+            },
+            indent=2,
+        )
+    )
     request = (
         f"Exercise the Cubicle orchestrator/worker workflow using {plan}. Read the two assignments. "
         "Replace each placeholder orchestrator_session with your runtime session ID. "
@@ -108,49 +136,97 @@ def run_orchestrated(args, home, engine, base, configs, original_home):
         "retry export if needed, without rerunning workers. Do not launch an LLM judge or submit human "
         "grades. Summarize each attempt ID, model/effort, status, path, export status, and available "
         "hook evidence. Tell the user the tasks are ready for human evaluation, then wait for them. "
-        "The user will exit this interactive CLI to let the demo print its audit.")
+        "The user will exit this interactive CLI to let the demo print its audit."
+    )
     command = [sys.executable, "-m", "cubicle.cli", "orchestrate"]
-    for flag, value in (("--backend", args.orchestrator_backend), ("--model", args.orchestrator_model),
-                        ("--effort", args.orchestrator_effort)):
+    for flag, value in (
+        ("--backend", args.orchestrator_backend),
+        ("--model", args.orchestrator_model),
+        ("--effort", args.orchestrator_effort),
+    ):
         if value:
             command += [flag, value]
     command.append(request)
-    environment = {**os.environ, "CUBICLE_HOME": str(home),
-                   "CUBICLE_DATABASE_URL": engine.url.render_as_string(hide_password=False)}
-    print(f"Demo folder: {home}\nStarting a real orchestrator. When it finishes, exit its CLI "
-          "to print the audit. Worker traces appear in MLflow as workers finish.", flush=True)
+    environment = {
+        **os.environ,
+        "CUBICLE_HOME": str(home),
+        "CUBICLE_DATABASE_URL": engine.url.render_as_string(hide_password=False),
+    }
+    print(
+        f"Demo folder: {home}\nStarting a real orchestrator. When it finishes, exit its CLI "
+        "to print the audit. Worker traces appear in MLflow as workers finish.",
+        flush=True,
+    )
     completed = subprocess.run(command, env=environment)
     with Session(engine) as db:
         sessions = list(db.scalars(select(store.OrchestratorSession)))
         attempts = list(db.scalars(select(store.Attempt)))
-        hook_counts = {attempt.id: len(list(db.scalars(select(store.HookEvent).where(
-            store.HookEvent.owner_id == attempt.id, store.HookEvent.owner_role == "worker")))) for attempt in attempts}
-        orchestrator_hooks = len(list(db.scalars(select(store.HookEvent).where(store.HookEvent.owner_role == "orchestrator"))))
+        hook_counts = {
+            attempt.id: len(
+                list(
+                    db.scalars(
+                        select(store.HookEvent).where(
+                            store.HookEvent.owner_id == attempt.id,
+                            store.HookEvent.owner_role == "worker",
+                        )
+                    )
+                )
+            )
+            for attempt in attempts
+        }
+        orchestrator_hooks = len(
+            list(
+                db.scalars(
+                    select(store.HookEvent).where(store.HookEvent.owner_role == "orchestrator")
+                )
+            )
+        )
     session_ids = {session.id for session in sessions}
     workers = []
     for attempt in attempts:
         launch_file = delegation.directory(home, attempt.id) / "launch.json"
         launch = json.loads(launch_file.read_text()) if launch_file.exists() else {}
-        workers.append({"attempt_id": attempt.id, "status": attempt.status,
-            "parent_session": attempt.assignment.get("orchestrator_session"),
-            "parent_matches": attempt.assignment.get("orchestrator_session") in session_ids,
-            "workspace": attempt.assignment["workspace"],
-            "launch_owner_matches": launch.get("owner_role") == "worker" and
-                                    launch.get("attempt_id") == attempt.id,
-            "hook_events": hook_counts[attempt.id], "export_status": attempt.result.get("export_status")})
-    audit = {"orchestrator_exit_code": completed.returncode, "sessions": sorted(session_ids),
-             "orchestrator_hook_events": orchestrator_hooks, "workers": workers,
-             "hook_coverage": "observed" if orchestrator_hooks and workers and all(
-                row["hook_events"] for row in workers) else "incomplete; check hook registration/trust"}
+        workers.append(
+            {
+                "attempt_id": attempt.id,
+                "status": attempt.status,
+                "parent_session": attempt.assignment.get("orchestrator_session"),
+                "parent_matches": attempt.assignment.get("orchestrator_session") in session_ids,
+                "workspace": attempt.assignment["workspace"],
+                "launch_owner_matches": launch.get("owner_role") == "worker"
+                and launch.get("attempt_id") == attempt.id,
+                "hook_events": hook_counts[attempt.id],
+                "export_status": attempt.result.get("export_status"),
+            }
+        )
+    audit = {
+        "orchestrator_exit_code": completed.returncode,
+        "sessions": sorted(session_ids),
+        "orchestrator_hook_events": orchestrator_hooks,
+        "workers": workers,
+        "hook_coverage": "observed"
+        if orchestrator_hooks and workers and all(row["hook_events"] for row in workers)
+        else "incomplete; check hook registration/trust",
+    }
     (home / "orchestrator-audit.json").write_text(json.dumps(audit, indent=2))
     ids = [attempt.id for attempt in attempts]
     if len(ids) >= 2:
-        (home / "comparison.json").write_text(json.dumps(comparison.compare(engine, home, ids), indent=2))
+        (home / "comparison.json").write_text(
+            json.dumps(comparison.compare(engine, home, ids), indent=2)
+        )
     print(json.dumps(audit, indent=2))
     print(f"Audit: {home / 'orchestrator-audit.json'}", flush=True)
-    success = completed.returncode == 0 and len(workers) == len(configs) and all(
-        row["parent_matches"] and row["launch_owner_matches"] and row["status"] == "succeeded"
-        and row["export_status"] == "exported" for row in workers)
+    success = (
+        completed.returncode == 0
+        and len(workers) == len(configs)
+        and all(
+            row["parent_matches"]
+            and row["launch_owner_matches"]
+            and row["status"] == "succeeded"
+            and row["export_status"] == "exported"
+            for row in workers
+        )
+    )
     return 0 if success else 1
 
 
@@ -162,13 +238,19 @@ def main():
     parser.add_argument("--tracking-uri", default="http://localhost:5005")
     parser.add_argument("--max-seconds", type=int, default=300)
     parser.add_argument("--effort", help="Override model's default low effort for both workers")
-    parser.add_argument("--orchestrate", action="store_true",
-                        help="Use a real interactive orchestrator to dispatch the two workers")
+    parser.add_argument(
+        "--orchestrate",
+        action="store_true",
+        help="Use a real interactive orchestrator to dispatch the two workers",
+    )
     parser.add_argument("--orchestrator-backend", choices=["codex", "claude", "agy"])
     parser.add_argument("--orchestrator-model")
     parser.add_argument("--orchestrator-effort")
-    parser.add_argument("--reexport", type=Path,
-                        help="Refresh exports from an existing demo folder without running agents")
+    parser.add_argument(
+        "--reexport",
+        type=Path,
+        help="Refresh exports from an existing demo folder without running agents",
+    )
     args = parser.parse_args()
     if args.orchestrate and args.reexport:
         parser.error("Choose either --orchestrate or --reexport")
@@ -199,10 +281,20 @@ def main():
     configs = []
     for specification in agents:
         backend, separator, model = specification.partition("=")
-        configs.append(resolve(AgentConfig(backend, model if separator else None,
-                               15 if backend == "claude" else None,
-                               max_seconds=args.max_seconds, reasoning_effort=args.effort)))
-    original_home = Path(os.environ.get("CUBICLE_HOME", Path.home() / ".cubicle")).expanduser().resolve()
+        configs.append(
+            resolve(
+                AgentConfig(
+                    backend,
+                    model if separator else None,
+                    15 if backend == "claude" else None,
+                    max_seconds=args.max_seconds,
+                    reasoning_effort=args.effort,
+                )
+            )
+        )
+    original_home = (
+        Path(os.environ.get("CUBICLE_HOME", Path.home() / ".cubicle")).expanduser().resolve()
+    )
     root = original_home / "prototype-demos"
     # 3. Create a private demo directory and its own SQLite database. This keeps
     # these attempts separate from the normal Cubicle database and real projects.
@@ -215,9 +307,23 @@ def main():
     base = home / "fixture"
     base.mkdir()
     (base / "backtest.py").write_text(FIXTURE)
-    for command in (["git", "init", "--quiet"], ["git", "add", "backtest.py"],
-                    ["git", "-c", "commit.gpgsign=false", "-c", "user.name=Cubicle Demo",
-                     "-c", "user.email=cubicle-demo@localhost", "commit", "--quiet", "-m", "fixture"]):
+    for command in (
+        ["git", "init", "--quiet"],
+        ["git", "add", "backtest.py"],
+        [
+            "git",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Cubicle Demo",
+            "-c",
+            "user.email=cubicle-demo@localhost",
+            "commit",
+            "--quiet",
+            "-m",
+            "fixture",
+        ],
+    ):
         subprocess.run(command, cwd=base, check=True, capture_output=True)
     if args.orchestrate:
         raise SystemExit(run_orchestrated(args, home, engine, base, configs, original_home))
@@ -236,8 +342,11 @@ def main():
         launched = delegation.delegate(engine, home, assignment)
         attempt_id = launched["attempt_id"]
         attempt_ids.append(attempt_id)
-        print(f"Started {selected.backend} / {selected.model} / "
-              f"effort={selected.reasoning_effort or 'not supported'}: {attempt_id}", flush=True)
+        print(
+            f"Started {selected.backend} / {selected.model} / "
+            f"effort={selected.reasoning_effort or 'not supported'}: {attempt_id}",
+            flush=True,
+        )
         deadline = time.monotonic() + args.max_seconds + 60
         # 6. Poll durable state until export succeeds or fails. The extra minute
         # allows for capture/export after execution. An export failure does not
@@ -254,15 +363,23 @@ def main():
         # 7. Run a deterministic format check in this worker's workspace. This is
         # the "report_structure" CODE assessment visible in MLflow: it checks JSON
         # fields, not the truth of the findings or whether the task was done well.
-        evaluation.check(engine, home, attempt_id, "report_structure", [sys.executable, "-c", REPORT_VALIDATION],
-                         "report-schema-v1")
+        evaluation.check(
+            engine,
+            home,
+            attempt_id,
+            "report_structure",
+            [sys.executable, "-c", REPORT_VALIDATION],
+            "report-schema-v1",
+        )
         # Also save a redacted copy beside check evidence for inspection. The
         # manager already captured the declared output under artifacts/outputs.
         report = workspace / "review.json"
         if report.exists():
             from cubicle import redaction
+
             (delegation.directory(home, attempt_id) / "check-report.json").write_text(
-                redaction.redact_text(report.read_text()))
+                redaction.redact_text(report.read_text())
+            )
         # 8. Export again to attach the new check result to the existing trace/run.
         # Stable IDs make this an update, not a second worker run or duplicate trace.
         exported = telemetry.export_attempt(engine, home, attempt_id)

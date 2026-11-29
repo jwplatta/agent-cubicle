@@ -27,16 +27,21 @@ class AgentConfig:
                 raise ValueError(f"{name} must be nonempty when supplied")
         if self.initial_session_id is not None:
             import uuid
+
             if self.backend != "claude" or self.session_id:
                 raise ValueError("initial_session_id is only supported for fresh Claude sessions")
             uuid.UUID(self.initial_session_id)
         if self.max_turns is not None and (
-            isinstance(self.max_turns, bool) or not isinstance(self.max_turns, int)
+            isinstance(self.max_turns, bool)
+            or not isinstance(self.max_turns, int)
             or self.max_turns < 1
         ):
             raise ValueError("max_turns must be a positive integer")
-        if (isinstance(self.max_seconds, bool) or not isinstance(self.max_seconds, int)
-                or self.max_seconds < 1):
+        if (
+            isinstance(self.max_seconds, bool)
+            or not isinstance(self.max_seconds, int)
+            or self.max_seconds < 1
+        ):
             raise ValueError("max_seconds must be a positive integer")
 
 
@@ -99,7 +104,8 @@ class AgentResult:
 class AgentAdapter(Protocol):
     """Execution managers own persistence and lifecycle; adapters describe execution."""
 
-    capabilities: frozenset[str]
+    @property
+    def capabilities(self) -> frozenset[str]: ...
 
     def command(self, prompt: str, config: AgentConfig) -> list[str]: ...
 
@@ -131,12 +137,18 @@ class CLIAdapter:
         if config.backend != self.backend:
             raise ValueError("Adapter and configuration backends differ")
         from cubicle.worker_models import resolve
+
         config = resolve(config)
         if config.max_turns is not None and "max_turns" not in self.capabilities:
             raise ValueError("max_turns is currently supported only for Claude workers")
         if self.backend == "codex":
-            args = ["codex", "exec", "--json", "--skip-git-repo-check",
-                    "--dangerously-bypass-approvals-and-sandbox"]
+            args = [
+                "codex",
+                "exec",
+                "--json",
+                "--skip-git-repo-check",
+                "--dangerously-bypass-approvals-and-sandbox",
+            ]
             if config.model:
                 args += ["--model", config.model]
             if config.reasoning_effort:
@@ -155,5 +167,8 @@ class CLIAdapter:
         if config.max_turns is not None:
             args += ["--max-turns", str(config.max_turns)]
         if config.session_id:
-            args += ["--resume" if self.backend == "claude" else "--conversation", config.session_id]
+            args += [
+                "--resume" if self.backend == "claude" else "--conversation",
+                config.session_id,
+            ]
         return args

@@ -31,8 +31,8 @@ cubicle init-hooks --agent codex  # also claude or agy
 cubicle worker-models
 cubicle evaluation-config
 .venv/bin/python scripts/demo_agent_mlflow.py --orchestrate --agent agy --agent claude
-PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q
-.venv/bin/ruff check src tests
+make check   # lint, formatting check, gradual type checking, tests
+make format  # apply formatting separately
 ```
 
 Use the virtual environment on PATH for tests that invoke Python subprocesses.

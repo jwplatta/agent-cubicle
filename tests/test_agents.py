@@ -4,9 +4,15 @@ from cubicle.agents import AgentConfig, Assignment, CLIAdapter
 
 
 def test_assignment_requires_bounded_outputs_and_criteria(tmp_path):
-    fields = dict(objective="Inspect data", workspace=str(tmp_path), context=(),
-                  outputs=("report",), completion_criteria=("cite evidence",),
-                  orchestrator_session="supervisor-1", config=AgentConfig("custom"))
+    fields = dict(
+        objective="Inspect data",
+        workspace=str(tmp_path),
+        context=(),
+        outputs=("report",),
+        completion_criteria=("cite evidence",),
+        orchestrator_session="supervisor-1",
+        config=AgentConfig("custom"),
+    )
     assignment = Assignment(**fields)
     assert assignment.config.session_id is None
     with pytest.raises(ValueError, match="completion_criteria"):
@@ -16,8 +22,9 @@ def test_assignment_requires_bounded_outputs_and_criteria(tmp_path):
 @pytest.mark.parametrize("backend", ["codex", "claude", "agy"])
 def test_cli_adapter_selects_model_and_resumes_only_when_requested(backend):
     adapter = CLIAdapter(backend)
-    selected = {"codex": "gpt-6.1-terra", "claude": "claude-sonnet-4-6",
-                "agy": "gemini-4-carbon"}[backend]
+    selected = {"codex": "gpt-6.1-terra", "claude": "claude-sonnet-4-6", "agy": "gemini-4-carbon"}[
+        backend
+    ]
     fresh = adapter.command("task", AgentConfig(backend, model=selected))
     resumed = adapter.command("task", AgentConfig(backend, session_id="existing"))
     assert fresh[fresh.index("--model") + 1] == selected

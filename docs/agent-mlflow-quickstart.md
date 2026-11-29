@@ -10,7 +10,8 @@ and a retryable MLflow export. No task graph is required.
 From this checkout, install the telemetry extra and initialize the database:
 
 ```bash
-uv pip install --python .venv/bin/python -e '.[telemetry,dev]'
+make install
+make dev  # project environment for this guide's demo and tests
 export PATH="$PWD/.venv/bin:$PATH"
 export MLFLOW_TRACKING_URI=http://localhost:5005
 export CUBICLE_MLFLOW_EXPERIMENT=cubicle
@@ -28,8 +29,8 @@ export as failed without rerunning work or changing execution success.
 
 Shared settings can be persisted using `cubicle set-env MLFLOW_TRACKING_URI
 http://localhost:5005` and `cubicle set-env CUBICLE_MLFLOW_EXPERIMENT cubicle`.
-When running MCP inside a container, use an address reachable from that container
-instead of assuming its localhost refers to the host.
+Cubicle runs on the host, so localhost refers to the machine running the native
+CLIs. Database and MLflow services are configured separately.
 
 ## Orchestrator workflow
 
@@ -169,7 +170,7 @@ Add these fields to an assignment JSON or supply their MCP equivalents:
 
 These are additional fields; the objective, workspace, context, outputs, completion
 criteria, orchestrator session, and agent configuration are still required.
-The shared human rubric (v2) asks goal_met (yes/partially/no), completeness (boolean),
+The shared human rubric (v1) asks goal_met (yes/partially/no), completeness (boolean),
 scope_adherence (boolean), and intervention (none/minor/major). Rationale supplies
 notes. Categories organize tasks; task-specific completion criteria define success.
 Legacy correctness/is_concise dimensions remain selectable, but LLM judging is not
@@ -214,7 +215,7 @@ Human or orchestrator-provided assessments can use `record_attempt_evaluation` o
 
 ```bash
 cubicle attempt grade TARGET_ATTEMPT_ID --name goal_met --value '"yes"' \
-  --evaluator Joe --rubric-version v2 --rationale 'Reviewed the result and evidence' \
+  --evaluator Joe --rubric-version v1 --rationale 'Reviewed the result and evidence' \
   --evidence artifacts/outputs/reports/findings.md
 cubicle attempt export TARGET_ATTEMPT_ID
 ```

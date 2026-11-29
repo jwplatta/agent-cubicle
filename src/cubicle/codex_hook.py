@@ -31,6 +31,7 @@ def main():
         )
 
         from hook_events import capture
+
         capture(normalized_event, payload, "codex")
         print(json.dumps({}))
 

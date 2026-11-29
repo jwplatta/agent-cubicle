@@ -9,9 +9,7 @@ outputs, artifacts, execution measurements, and human assessments in MLflow.
 Use Python 3.11+ and your existing native CLI authentication:
 
 ```bash
-uv venv
-uv pip install --python .venv/bin/python -e '.[dev,telemetry]'
-export PATH="$PWD/.venv/bin:$PATH"
+make install
 cubicle init
 cubicle set-env CUBICLE_DATABASE_URL 'postgresql+psycopg://USER:PASSWORD@localhost:5432/cubicle'
 cubicle set-env MLFLOW_TRACKING_URI http://localhost:5005
@@ -21,6 +19,13 @@ cubicle init-hooks --agent codex
 cubicle init-hooks --agent claude
 cubicle init-hooks --agent agy
 ```
+
+`make install` uses uv to install an editable user-level `cubicle` command with
+MLflow support. No virtual-environment activation is required; source edits take
+effect immediately. Run it again after changing dependencies. `make install-local`
+is an alias. If uv reports its executable directory is missing from PATH, run
+`uv tool update-shell` and open a new terminal. Override Python with
+`make install PYTHON=3.12` if needed.
 
 Keep credentials local. Native hook trust/enablement may require a step in the
 agent CLI. Refresh installed hooks with `init-hooks` after upgrading capture code.
@@ -32,6 +37,7 @@ cubicle orchestrate
 # Or select an orchestrator explicitly:
 cubicle orchestrate --backend claude --model sonnet --effort low
 # Demo with an actual orchestrator and two separate workers:
+make dev  # once, to prepare the demo/test environment
 .venv/bin/python scripts/demo_agent_mlflow.py --orchestrate --agent agy --agent claude
 ```
 
@@ -88,11 +94,19 @@ and are not automatically injected. `AGENTS.md` is the repository development gu
 ## Development
 
 ```bash
-PATH="$PWD/.venv/bin:$PATH" .venv/bin/python -m pytest -q
-.venv/bin/ruff check src tests
+make dev
+make check      # lint + format-check + typecheck + tests
+make format     # apply formatting when needed
 ```
 
+Individual targets are `make lint`, `make format-check`, `make typecheck`, and
+`make test`; `make check-all` aliases `make check`. The combined check does not
+rewrite files. Type checking is gradual: mypy checks annotated source/script
+functions; unannotated function bodies are not fully checked yet. Run `make dev`
+after updating development dependencies.
+
 MLflow SQL-store integration tests require its full store dependencies, in addition
-to the skinny telemetry client. The optional HTTP MCP/Compose deployment remains
-available; worker execution is enabled only for host processes using
-`cubicle mcp --enable-workers`.
+to the skinny telemetry client. Cubicle runs directly on the host; its Dockerfile
+and Compose configuration have been removed. Configure the operational database
+and MLflow endpoints from your infrastructure separately. Normal orchestration uses
+local stdio MCP and enables worker execution for its own tool server.

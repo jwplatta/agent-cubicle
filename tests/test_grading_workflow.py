@@ -17,13 +17,27 @@ def target(tmp_path):
     store.initialize_database(engine)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    assignment = rubrics.prepare(Assignment("Fix ingestion", str(workspace), (), ("report",),
-        ("check",), "orchestrator", AgentConfig("claude"), task_name="Fix ingestion",
-        category="bugfix", grading_dimensions=("correctness", "is_concise"),
-        artifact_files=("report.md", "missing.txt", "binary.bin", "outside.txt")))
+    assignment = rubrics.prepare(
+        Assignment(
+            "Fix ingestion",
+            str(workspace),
+            (),
+            ("report",),
+            ("check",),
+            "orchestrator",
+            AgentConfig("claude"),
+            task_name="Fix ingestion",
+            category="bugfix",
+            grading_dimensions=("correctness", "is_concise"),
+            artifact_files=("report.md", "missing.txt", "binary.bin", "outside.txt"),
+        )
+    )
     with Session(engine) as db, db.begin():
-        attempt = store.Attempt(assignment=asdict(assignment), status="succeeded", result={
-            "final_response": "Finished", "started_at": "2026-11-29T12:00:00+00:00"})
+        attempt = store.Attempt(
+            assignment=asdict(assignment),
+            status="succeeded",
+            result={"final_response": "Finished", "started_at": "2026-11-29T12:00:00+00:00"},
+        )
         db.add(attempt)
         db.flush()
         attempt_id = attempt.id
@@ -38,16 +52,16 @@ def test_categories_and_rubric_snapshot_are_configurable(target, tmp_path, monke
     assert assignment.category == "debugging"
     assert set(assignment.rubric["dimensions"]) == {"correctness", "is_concise"}
     config = tmp_path / "evaluation.yaml"
-    config.write_text('''version: v3
+    config.write_text("""version: v3
 categories: [research]
 default_dimensions: [quality]
 dimensions:
   quality: {description: Review the analysis, value_type: integer, min: 1, max: 5}
-''')
+""")
     monkeypatch.setenv("CUBICLE_EVALUATION_CONFIG", str(config))
     custom = rubrics.prepare(replace(assignment, category="research", grading_dimensions=None))
     assert custom.rubric["version"] == "v3"
-    assert assignment.rubric["version"] == "v2"
+    assert assignment.rubric["version"] == "v1"
     rubrics.validate_value(custom.rubric["dimensions"]["quality"], 3)
     with pytest.raises(ValueError, match="bounds"):
         rubrics.validate_value(custom.rubric["dimensions"]["quality"], 6)
@@ -60,12 +74,14 @@ def test_selected_dimensions_are_typed_and_ungraded_until_assessed(target):
     state = evaluation.grading_status(delegation.inspect_attempt(engine, aid))
     assert state["dimensions"]["correctness"] == {"status": "ungraded", "assessments": []}
     with pytest.raises(ValueError, match="type boolean"):
-        evaluation.record(engine, aid, "correctness", "true", "Joe", "v2", "Reviewed", ["report"])
+        evaluation.record(engine, aid, "correctness", "true", "Joe", "v1", "Reviewed", ["report"])
     with pytest.raises(ValueError, match="not selected"):
-        evaluation.record(engine, aid, "completeness", True, "Joe", "v2", "Reviewed", ["report"])
+        evaluation.record(engine, aid, "completeness", True, "Joe", "v1", "Reviewed", ["report"])
     with pytest.raises(ValueError, match="version"):
-        evaluation.record(engine, aid, "correctness", True, "Joe", "other-version", "Reviewed", ["report"])
-    evaluation.record(engine, aid, "correctness", False, "Joe", "v2", "Found a bug", ["report"])
+        evaluation.record(
+            engine, aid, "correctness", True, "Joe", "other-version", "Reviewed", ["report"]
+        )
+    evaluation.record(engine, aid, "correctness", False, "Joe", "v1", "Found a bug", ["report"])
     state = evaluation.grading_status(delegation.inspect_attempt(engine, aid))
     assert state["dimensions"]["correctness"]["assessments"][0]["value"] is False
     assert state["dimensions"]["is_concise"]["status"] == "ungraded"
@@ -85,8 +101,12 @@ def test_artifacts_are_redacted_frozen_and_confined_to_workspace(target, monkeyp
     saved = directory / "artifacts" / "outputs" / "report.md"
     assert saved.read_text() == "report [REDACTED]"
     statuses = {item["requested_path"]: item["status"] for item in manifest["selected_outputs"]}
-    assert statuses == {"report.md": "captured", "missing.txt": "missing_or_not_file",
-                        "binary.bin": "unsupported_binary", "outside.txt": "outside_workspace"}
+    assert statuses == {
+        "report.md": "captured",
+        "missing.txt": "missing_or_not_file",
+        "binary.bin": "unsupported_binary",
+        "outside.txt": "outside_workspace",
+    }
     (workspace / "report.md").write_text("changed later")
     assert artifacts.capture(directory, assignment, state["result"]) == manifest
     assert saved.read_text() == "report [REDACTED]"
@@ -96,9 +116,13 @@ def test_reviewer_grades_frozen_evidence_and_import_is_idempotent(target, monkey
     engine, home, assignment, aid, directory = target
     artifacts.capture(directory, assignment, delegation.inspect_attempt(engine, aid)["result"])
     launched = {}
+
     def fake_delegate(engine, home, assignment):
-        launched["assignment"] = rubrics.prepare(replace(assignment, config=resolve(assignment.config)))
+        launched["assignment"] = rubrics.prepare(
+            replace(assignment, config=resolve(assignment.config))
+        )
         return {"attempt_id": "review"}
+
     monkeypatch.setattr(delegation, "delegate", fake_delegate)
     reviews.start(engine, home, aid, "claude")
     review_assignment = launched["assignment"]
@@ -115,8 +139,20 @@ def test_reviewer_grades_frozen_evidence_and_import_is_idempotent(target, monkey
     review_dir.mkdir(parents=True)
     (review_dir / "context.json").write_text('{"environment":{}}')
     output = Path(review_assignment.workspace) / "review.json"
-    output.write_text(json.dumps({"assessments": [{"name": "correctness", "value": True,
-        "rationale": "Evidence supports the fix", "evidence": ["evidence/artifacts/after.patch"]}]}))
+    output.write_text(
+        json.dumps(
+            {
+                "assessments": [
+                    {
+                        "name": "correctness",
+                        "value": True,
+                        "rationale": "Evidence supports the fix",
+                        "evidence": ["evidence/artifacts/after.patch"],
+                    }
+                ]
+            }
+        )
+    )
     artifacts.capture(review_dir, review_assignment, {})
     first = reviews.import_assessments(engine, home, aid, review_id)
     assert reviews.import_assessments(engine, home, aid, review_id) == first

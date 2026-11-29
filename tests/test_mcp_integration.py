@@ -17,14 +17,18 @@ def test_mcp_stdio_exposes_assignments_and_optional_judge_without_graphs(tmp_pat
     env["CUBICLE_HOME"] = str(tmp_path)
 
     async def exercise():
-        params = StdioServerParameters(command=sys.executable, args=["-m", "cubicle.mcp_server"], env=env)
+        params = StdioServerParameters(
+            command=sys.executable, args=["-m", "cubicle.mcp_server"], env=env
+        )
         async with stdio_client(params) as (reader, writer):
             async with ClientSession(reader, writer) as session:
                 await session.initialize()
                 tools = await session.list_tools()
                 names = {tool.name for tool in tools.tools}
                 assert {"delegate_assignment", "get_attempt", "start_attempt_review"} <= names
-                assert not {"create_task", "show_graph", "create_backlog_item", "start_node"} & names
+                assert (
+                    not {"create_task", "show_graph", "create_backlog_item", "start_node"} & names
+                )
                 result = await session.call_tool("list_worker_models", {})
                 assert not result.isError
                 assert "gpt-6.1-terra" in str(result.content)

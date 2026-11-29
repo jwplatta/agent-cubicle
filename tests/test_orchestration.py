@@ -14,8 +14,11 @@ from cubicle.agents import AgentConfig, Assignment, CLIAdapter
 
 
 @pytest.mark.parametrize("backend", ["codex", "claude", "agy"])
-def test_orchestrate_launches_fresh_owner_with_versioned_prompt_and_model(monkeypatch, tmp_path, backend):
+def test_orchestrate_launches_fresh_owner_with_versioned_prompt_and_model(
+    monkeypatch, tmp_path, backend
+):
     from cubicle import orchestrator_lifecycle
+
     monkeypatch.setattr(orchestrator_lifecycle, "start_monitor", lambda *args: None)
     url = f"sqlite:///{tmp_path / 'state.db'}"
     monkeypatch.setenv("CUBICLE_DATABASE_URL", url)
@@ -23,10 +26,13 @@ def test_orchestrate_launches_fresh_owner_with_versioned_prompt_and_model(monkey
     monkeypatch.setenv("CUBICLE_ATTEMPT_ID", "stale-worker")
     monkeypatch.setenv("CUBICLE_AGENT_ROLE", "worker")
     from cubicle import cli
+
     monkeypatch.setattr(cli, "register_agy_mcp", lambda path: None)
     launched = {}
+
     def launcher(agent, args):
         launched.update(backend=agent, args=args, env=dict(os.environ))
+
     orchestration.launch(tmp_path, launcher, backend=backend, initial_message="Review my research")
     env = launched["env"]
     assert env["CUBICLE_AGENT_ROLE"] == "orchestrator"
@@ -55,23 +61,47 @@ def test_orchestrate_launches_fresh_owner_with_versioned_prompt_and_model(monkey
 
 
 def test_normal_orchestrator_tools_exclude_graph_and_judging(monkeypatch):
-    names = {"delegate_assignment", "get_orchestrator_session", "add_node", "start_attempt_review",
-             "record_attempt_evaluation", "run_attempt_check"}
+    names = {
+        "delegate_assignment",
+        "get_orchestrator_session",
+        "add_node",
+        "start_attempt_review",
+        "record_attempt_evaluation",
+        "run_attempt_check",
+    }
+
     class Server:
         async def list_tools(self):
             return [SimpleNamespace(name=name) for name in names]
+
         def remove_tool(self, name):
             names.remove(name)
+
     monkeypatch.setattr(mcp_server, "mcp", Server())
     asyncio.run(mcp_server.configure_orchestrator_tools())
     assert names == {"delegate_assignment", "get_orchestrator_session", "run_attempt_check"}
 
 
 def test_human_rubric_is_shared_and_category_is_normalized(tmp_path):
-    assignment = rubrics.prepare(Assignment("Analyze sources", str(tmp_path), (), ("report",),
-        ("cite sources",), "session", AgentConfig("claude"), category="research"))
+    assignment = rubrics.prepare(
+        Assignment(
+            "Analyze sources",
+            str(tmp_path),
+            (),
+            ("report",),
+            ("cite sources",),
+            "session",
+            AgentConfig("claude"),
+            category="research",
+        )
+    )
     assert assignment.category == "research"
-    assert assignment.grading_dimensions == ("goal_met", "completeness", "scope_adherence", "intervention")
+    assert assignment.grading_dimensions == (
+        "goal_met",
+        "completeness",
+        "scope_adherence",
+        "intervention",
+    )
     for definition in assignment.rubric["dimensions"].values():
         assert definition["sources"] == ["HUMAN"]
     rubrics.validate_value(assignment.rubric["dimensions"]["goal_met"], "partially")
@@ -80,6 +110,7 @@ def test_human_rubric_is_shared_and_category_is_normalized(tmp_path):
 
 def test_claude_initial_native_session_is_separate_from_resume():
     import uuid
+
     native = str(uuid.uuid4())
     args = CLIAdapter("claude").command("task", AgentConfig("claude", initial_session_id=native))
     assert args[args.index("--session-id") + 1] == native

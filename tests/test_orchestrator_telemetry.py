@@ -1,4 +1,5 @@
 """Exercise growing and terminal orchestrator exports against the real MLflow store."""
+
 import json
 import uuid
 
@@ -11,10 +12,13 @@ from cubicle import orchestrator_lifecycle, orchestrator_telemetry, store
 pytest.importorskip("mlflow.store.tracking.sqlalchemy_store")
 
 
-@pytest.mark.parametrize("status,exit_code,run_status", [
-    ("ended", 0, "FINISHED"), ("failed", 1, "FAILED"), ("interrupted", None, "KILLED")])
-def test_export_growing_session_then_terminal_without_duplicate_run(tmp_path, monkeypatch,
-                                                                   status, exit_code, run_status):
+@pytest.mark.parametrize(
+    "status,exit_code,run_status",
+    [("ended", 0, "FINISHED"), ("failed", 1, "FAILED"), ("interrupted", None, "KILLED")],
+)
+def test_export_growing_session_then_terminal_without_duplicate_run(
+    tmp_path, monkeypatch, status, exit_code, run_status
+):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MLFLOW_ENABLE_ASYNC_TRACE_LOGGING", "false")
     monkeypatch.setenv("MLFLOW_ENABLE_TELEMETRY", "false")
@@ -24,18 +28,29 @@ def test_export_growing_session_then_terminal_without_duplicate_run(tmp_path, mo
     session_id = str(uuid.uuid4())
     directory = tmp_path / "orchestrators" / session_id
     (directory / "hooks").mkdir(parents=True)
-    manifest = {"agent": {"backend": "codex", "model": "gpt-6.1-terra", "reasoning_effort": "low"},
-                "cwd": str(tmp_path), "initial_message": "Review data", "command": "codex ..."}
+    manifest = {
+        "agent": {"backend": "codex", "model": "gpt-6.1-terra", "reasoning_effort": "low"},
+        "cwd": str(tmp_path),
+        "initial_message": "Review data",
+        "command": "codex ...",
+    }
     with Session(engine) as db, db.begin():
         db.add(store.OrchestratorSession(id=session_id, backend="codex", config=manifest))
     first = orchestrator_telemetry.export_session(engine, tmp_path, session_id, uri)
     assert first["status"] == "exported", first
     from mlflow import MlflowClient
     from mlflow.tracing.client import TracingClient
+
     client = MlflowClient(tracking_uri=uri)
     assert client.get_run(first["run_id"]).info.status == "RUNNING"
-    hook = {"event_id": "event1", "event_type": "user_prompt_submit", "payload": {"prompt": "Check"},
-            "observed_at": store.now().isoformat(), "owner_id": session_id, "owner_role": "orchestrator"}
+    hook = {
+        "event_id": "event1",
+        "event_type": "user_prompt_submit",
+        "payload": {"prompt": "Check"},
+        "observed_at": store.now().isoformat(),
+        "owner_id": session_id,
+        "owner_role": "orchestrator",
+    }
     (directory / "hooks/event1.json").write_text(json.dumps(hook))
     orchestrator_lifecycle.finish(engine, directory, session_id, status, exit_code)
     second = orchestrator_telemetry.export_session(engine, tmp_path, session_id, uri)

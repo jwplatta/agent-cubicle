@@ -19,8 +19,11 @@ def initialize(home: Path) -> Path:
         try:
             with config.open("x") as stream:
                 defaults = yaml.safe_load((RESOURCE_DIR.parent / "default_config.yaml").read_text())
-                defaults["orchestrator"] = {"backend": "codex", "model": "gpt-6.1-terra",
-                                            "reasoning_effort": "low"}
+                defaults["orchestrator"] = {
+                    "backend": "codex",
+                    "model": "gpt-6.1-terra",
+                    "reasoning_effort": "low",
+                }
                 yaml.safe_dump(defaults, stream, sort_keys=False)
         except FileExistsError:
             pass
@@ -54,14 +57,22 @@ def refresh_hook_helpers(home: Path):
     """Refresh shared routing helpers without changing native CLI hook registration."""
     hooks = home / "hooks"
     hooks.mkdir(parents=True, exist_ok=True, mode=0o700)
-    for name in ("hook_events.py", "session_context.py", "redaction.py", "hook_errors.py",
-                 "codex_hook.py", "claude_hook.py", "agy_hook.py"):
+    for name in (
+        "hook_events.py",
+        "session_context.py",
+        "redaction.py",
+        "hook_errors.py",
+        "codex_hook.py",
+        "claude_hook.py",
+        "agy_hook.py",
+    ):
         content = (RESOURCE_DIR.parent / name).read_bytes()
         target = hooks / name
         if target.exists() and target.read_bytes() == content:
             continue
         import tempfile
         import os
+
         fd, temporary = tempfile.mkstemp(dir=hooks, prefix="routing-")
         try:
             with os.fdopen(fd, "wb") as stream:

@@ -13,9 +13,19 @@ from cubicle.session_context import hook_owner, orchestrator_environment, worker
 
 def test_worker_has_own_identity_and_keeps_parent_only_as_link():
     parent, previous, child = (str(uuid.uuid4()) for _ in range(3))
-    env = worker_environment({"CUBICLE_AGENT_ROLE": "orchestrator", "CUBICLE_ORCHESTRATOR_ID": parent,
-        "CUBICLE_SUPERVISOR_ID": parent, "CUBICLE_RUN_ID": previous, "CLAUDECODE": "1",
-        "CODEX_THREAD_ID": "old-provider-session", "ANTHROPIC_API_KEY": "keep-auth"}, child, parent)
+    env = worker_environment(
+        {
+            "CUBICLE_AGENT_ROLE": "orchestrator",
+            "CUBICLE_ORCHESTRATOR_ID": parent,
+            "CUBICLE_SUPERVISOR_ID": parent,
+            "CUBICLE_RUN_ID": previous,
+            "CLAUDECODE": "1",
+            "CODEX_THREAD_ID": "old-provider-session",
+            "ANTHROPIC_API_KEY": "keep-auth",
+        },
+        child,
+        parent,
+    )
     assert hook_owner(env) == ("attempts", child, "worker")
     assert env["CUBICLE_PARENT_ORCHESTRATOR_ID"] == parent
     assert "CUBICLE_ORCHESTRATOR_ID" not in env and "CUBICLE_SUPERVISOR_ID" not in env
@@ -63,8 +73,12 @@ def test_worker_and_orchestrator_hooks_are_spooled_and_collected_separately(monk
     assert collector.collect_pending(tmp_path) == 0
     assert collector.collect_pending(tmp_path) == 0
     with Session(engine) as db:
-        workers = list(db.scalars(select(store.HookEvent).where(store.HookEvent.owner_role == "worker")))
-        parents = list(db.scalars(select(store.HookEvent).where(store.HookEvent.owner_role == "orchestrator")))
+        workers = list(
+            db.scalars(select(store.HookEvent).where(store.HookEvent.owner_role == "worker"))
+        )
+        parents = list(
+            db.scalars(select(store.HookEvent).where(store.HookEvent.owner_role == "orchestrator"))
+        )
         assert len(workers) == len(parents) == 1
         assert workers[0].owner_id == child
         assert workers[0].payload["session_id"] == "native-worker"

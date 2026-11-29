@@ -34,9 +34,7 @@ def _normalize_event(native_event, event_mapping):
     native_event = legacy_event_aliases.get(native_event, native_event)
     if native_event == "SessionStart" and native_event not in event_mapping:
         return "session_start"
-    return event_mapping.get(
-        native_event, native_event.lower() if native_event else "unknown"
-    )
+    return event_mapping.get(native_event, native_event.lower() if native_event else "unknown")
 
 
 def main():
@@ -57,6 +55,7 @@ def main():
         normalized_event = _normalize_event(native_event, event_mapping)
 
         from hook_events import capture
+
         capture(normalized_event, payload, "agy")
 
     except Exception as exc:

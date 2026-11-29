@@ -9,5 +9,11 @@ Direct and managed CLI hooks share the same capture database; there is no separa
 SQLite telemetry service or dashboard to initialize. Preserve existing database
 files when upgrading, run `cubicle db-init`, and refresh the registered native hooks.
 
-The local orchestrator uses stdio MCP. The optional Compose HTTP service does not
-launch host workers and is not required for `cubicle orchestrate`.
+Run `make install` from the checkout to install the editable `cubicle` command
+with MLflow support. Run `make dev` separately for the project virtual environment
+used by tests and the demo script. Neither install starts services or registers
+hooks automatically.
+
+The local orchestrator uses stdio MCP and launches native CLIs on the host. Cubicle
+no longer ships a Dockerfile or Compose stack; configure the database and MLflow
+through your existing infrastructure.

@@ -25,6 +25,7 @@ def assignment_from_dict(value):
 def directory(home, attempt_id):
     # IDs are generated UUIDs; reject paths supplied by callers.
     import uuid
+
     return Path(home) / "attempts" / str(uuid.UUID(attempt_id))
 
 
@@ -33,8 +34,12 @@ def inspect_attempt(engine, attempt_id):
         attempt = db.get(store.Attempt, attempt_id)
         if attempt is None:
             raise ValueError("Attempt not found")
-        return {"id": attempt.id, "status": attempt.status,
-                "assignment": attempt.assignment, "result": attempt.result}
+        return {
+            "id": attempt.id,
+            "status": attempt.status,
+            "assignment": attempt.assignment,
+            "result": attempt.result,
+        }
 
 
 def events(home, attempt_id, offset=0, limit=50):
@@ -58,17 +63,20 @@ def events(home, attempt_id, offset=0, limit=50):
 
 def snapshot(workspace, backend):
     workspace = Path(workspace).expanduser().resolve()
+
     def git(*args):
         try:
-            result = subprocess.run(["git", *args], cwd=workspace, capture_output=True,
-                                    text=True, timeout=10)
+            result = subprocess.run(
+                ["git", *args], cwd=workspace, capture_output=True, text=True, timeout=10
+            )
         except (OSError, subprocess.TimeoutExpired):
             return None
         return redaction.redact_text(result.stdout) if result.returncode == 0 else None
 
     try:
-        version = subprocess.run([backend, "--version"], capture_output=True, text=True,
-                                 timeout=10).stdout.strip()
+        version = subprocess.run(
+            [backend, "--version"], capture_output=True, text=True, timeout=10
+        ).stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         version = None
     instructions = {}
@@ -77,33 +85,44 @@ def snapshot(workspace, backend):
             path = parent / name
             if path.is_file():
                 instructions[str(path)] = redaction.redact_text(path.read_text())
-    return {"repository_root": git("rev-parse", "--show-toplevel"),
-            "branch": git("symbolic-ref", "--quiet", "--short", "HEAD"),
-            "revision": git("rev-parse", "HEAD"), "working_tree": git("status", "--porcelain"),
-            "tracked_diff": git("diff", "HEAD"), "instructions": instructions,
-            "cli_version": version, "untracked_contents_captured": False}
+    return {
+        "repository_root": git("rev-parse", "--show-toplevel"),
+        "branch": git("symbolic-ref", "--quiet", "--short", "HEAD"),
+        "revision": git("rev-parse", "HEAD"),
+        "working_tree": git("status", "--porcelain"),
+        "tracked_diff": git("diff", "HEAD"),
+        "instructions": instructions,
+        "cli_version": version,
+        "untracked_contents_captured": False,
+    }
 
 
 def delegate(engine, home, assignment):
     """Persist a bounded assignment before launching a fresh manager process."""
     from cubicle.worker_models import resolve
     from cubicle.rubrics import prepare
+
     active_orchestrator = os.environ.get("CUBICLE_ORCHESTRATOR_ID")
     if os.environ.get("CUBICLE_AGENT_ROLE") == "orchestrator" and active_orchestrator:
         assignment = replace(assignment, orchestrator_session=active_orchestrator)
     assignment = prepare(replace(assignment, config=resolve(assignment.config)))
-    if (assignment.config.backend == "claude" and not assignment.config.session_id
-            and not assignment.config.initial_session_id):
-        assignment = replace(assignment, config=replace(assignment.config,
-                                                        initial_session_id=str(uuid.uuid4())))
+    if (
+        assignment.config.backend == "claude"
+        and not assignment.config.session_id
+        and not assignment.config.initial_session_id
+    ):
+        assignment = replace(
+            assignment, config=replace(assignment.config, initial_session_id=str(uuid.uuid4()))
+        )
     adapter = adapter_for(assignment.config.backend)
     adapter.command("validate", assignment.config)
     if assignment.config.backend == "codex":
         usage.check_codex(home)
     elif assignment.config.backend == "agy":
         usage.check_agy(home)
-    safe = redaction.redact({**asdict(assignment),
-                            "workspace": str(Path(assignment.workspace).expanduser().resolve())})
+    safe = redaction.redact(
+        {**asdict(assignment), "workspace": str(Path(assignment.workspace).expanduser().resolve())}
+    )
     with Session(engine) as db, db.begin():
         if assignment.previous_attempt and not db.get(store.Attempt, assignment.previous_attempt):
             raise ValueError("Previous attempt not found")
@@ -116,14 +135,18 @@ def delegate(engine, home, assignment):
         run_dir.mkdir(parents=True, mode=0o700)
         # The executed assignment is the exact redacted snapshot recorded for review.
         with (run_dir / "manager.log").open("w") as log:
-            subprocess.Popen([sys.executable, "-m", "cubicle.delegation", attempt_id],
-                             start_new_session=True, stdin=subprocess.DEVNULL,
-                             stdout=log, stderr=log,
-                             env={**worker_environment(os.environ, attempt_id,
-                                                       assignment.orchestrator_session),
-                                  "CUBICLE_HOME": str(home),
-                                  "CUBICLE_DATABASE_URL": engine.url.render_as_string(
-                                      hide_password=False)})
+            subprocess.Popen(
+                [sys.executable, "-m", "cubicle.delegation", attempt_id],
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                env={
+                    **worker_environment(os.environ, attempt_id, assignment.orchestrator_session),
+                    "CUBICLE_HOME": str(home),
+                    "CUBICLE_DATABASE_URL": engine.url.render_as_string(hide_password=False),
+                },
+            )
     except Exception as exc:
         with Session(engine) as db, db.begin():
             attempt = db.get(store.Attempt, attempt_id)
@@ -134,9 +157,14 @@ def delegate(engine, home, assignment):
 
 
 def render(assignment):
-    return ("Complete this bounded assignment. Return your outputs, checks, and blockers.\n"
-            + json.dumps({key: value for key, value in asdict(assignment).items()
-                          if key != "config"}, ensure_ascii=False, indent=2))
+    return (
+        "Complete this bounded assignment. Return your outputs, checks, and blockers.\n"
+        + json.dumps(
+            {key: value for key, value in asdict(assignment).items() if key != "config"},
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
 
 
 def summarize(backend, records, exit_code):
@@ -174,9 +202,15 @@ def summarize(backend, records, exit_code):
             complete = record.get("status") == "succeeded"
             final = record.get("final_response")
             reported_usage = record.get("usage")
-    return {"status": "succeeded" if complete and exit_code == 0 else "failed",
-            "final_response": final, "session_id": session_id, "usage": reported_usage,
-            "observed_model": observed_model, "exit_code": exit_code, "evaluation": None}
+    return {
+        "status": "succeeded" if complete and exit_code == 0 else "failed",
+        "final_response": final,
+        "session_id": session_id,
+        "usage": reported_usage,
+        "observed_model": observed_model,
+        "exit_code": exit_code,
+        "evaluation": None,
+    }
 
 
 def reconcile(engine, home, attempt_id):
@@ -193,6 +227,7 @@ def reconcile(engine, home, attempt_id):
         if isinstance(record, dict):
             records.append(record)
     from cubicle import collector
+
     for path in sorted((run_dir / "hooks").glob("*.json")):
         collector.collect(path, engine=engine, home=home)
     with Session(engine) as db, db.begin():
@@ -200,51 +235,101 @@ def reconcile(engine, home, attempt_id):
         if attempt is None:
             raise ValueError("Attempt not found")
         marker = json.loads(terminal.read_text())
-        result = summarize(attempt.assignment["config"]["backend"], records,
-                           marker["exit_code"])
+        result = summarize(attempt.assignment["config"]["backend"], records, marker["exit_code"])
         attempt.status = result["status"]
-        attempt.result = {**attempt.result, **marker, **result,
-                          "native_stream": str(run_dir / "stdout.jsonl")}
-        attempt.result = {**attempt.result, "automatic_metrics": execution_metrics.measurements(
-            {"status": attempt.status, "result": attempt.result}, marker)}
+        attempt.result = {
+            **attempt.result,
+            **marker,
+            **result,
+            "native_stream": str(run_dir / "stdout.jsonl"),
+        }
+        attempt.result = {
+            **attempt.result,
+            "automatic_metrics": execution_metrics.measurements(
+                {"status": attempt.status, "result": attempt.result}, marker
+            ),
+        }
     return inspect_attempt(engine, attempt_id)
 
 
 def execute(engine, home, attempt_id):
     run_dir = directory(home, attempt_id)
     with Session(engine) as db, db.begin():
-        claimed = db.execute(update(store.Attempt).where(
-            store.Attempt.id == attempt_id, store.Attempt.status == "starting"
-        ).values(status="running"))
+        claimed = db.execute(
+            update(store.Attempt)
+            .where(store.Attempt.id == attempt_id, store.Attempt.status == "starting")
+            .values(status="running")
+        )
         if claimed.rowcount != 1:
             raise ValueError("Attempt is not awaiting execution")
         attempt = db.get(store.Attempt, attempt_id)
         assignment = assignment_from_dict(attempt.assignment)
         prompt = render(assignment)
-        attempt.result = {"prompt": prompt, "started_at": store.now().isoformat(),
-                          "pid": os.getpid(), "process_start": execution.process_start(os.getpid()),
-                          "export_status": "pending"}
+        attempt.result = {
+            "prompt": prompt,
+            "started_at": store.now().isoformat(),
+            "pid": os.getpid(),
+            "process_start": execution.process_start(os.getpid()),
+            "export_status": "pending",
+        }
     try:
         manifest = snapshot(assignment.workspace, assignment.config.backend)
         with Session(engine) as db:
-            supervisor_events = list(db.scalars(select(store.HookEvent).where(
-                store.HookEvent.owner_role == "orchestrator",
-                store.HookEvent.owner_id == assignment.orchestrator_session)))
+            supervisor_events = list(
+                db.scalars(
+                    select(store.HookEvent).where(
+                        store.HookEvent.owner_role == "orchestrator",
+                        store.HookEvent.owner_id == assignment.orchestrator_session,
+                    )
+                )
+            )
             manifest["orchestrator_events_at_dispatch"] = [
-                {"type": event.event_type, "payload": event.payload} for event in supervisor_events]
-        (run_dir / "context.json").write_text(json.dumps(redaction.redact({
-            "assignment": asdict(assignment), "prompt": prompt, "environment": manifest}), indent=2))
-        before_files = execution_metrics.file_snapshot(assignment.workspace, excluded_paths=(run_dir,))
+                {"type": event.event_type, "payload": event.payload} for event in supervisor_events
+            ]
+        (run_dir / "context.json").write_text(
+            json.dumps(
+                redaction.redact(
+                    {"assignment": asdict(assignment), "prompt": prompt, "environment": manifest}
+                ),
+                indent=2,
+            )
+        )
+        before_files = execution_metrics.file_snapshot(
+            assignment.workspace, excluded_paths=(run_dir,)
+        )
         args = adapter_for(assignment.config.backend).command(prompt, assignment.config)
-        environment = {**worker_environment(os.environ, attempt_id, assignment.orchestrator_session),
-                       "CUBICLE_HOME": str(home), "CUBICLE_PYTHON": sys.executable}
-        (run_dir / "launch.json").write_text(json.dumps(redaction.redact({
-            "argv": args, "command": shlex.join(args), "cwd": assignment.workspace,
-            "owner_role": "worker", "attempt_id": attempt_id,
-            "parent_orchestrator_session": assignment.orchestrator_session,
-            "routing_environment": {key: value for key, value in environment.items() if key in {
-                "CUBICLE_AGENT_ROLE", "CUBICLE_ATTEMPT_ID", "CUBICLE_PARENT_ORCHESTRATOR_ID"}}}), indent=2))
+        environment = {
+            **worker_environment(os.environ, attempt_id, assignment.orchestrator_session),
+            "CUBICLE_HOME": str(home),
+            "CUBICLE_PYTHON": sys.executable,
+        }
+        (run_dir / "launch.json").write_text(
+            json.dumps(
+                redaction.redact(
+                    {
+                        "argv": args,
+                        "command": shlex.join(args),
+                        "cwd": assignment.workspace,
+                        "owner_role": "worker",
+                        "attempt_id": attempt_id,
+                        "parent_orchestrator_session": assignment.orchestrator_session,
+                        "routing_environment": {
+                            key: value
+                            for key, value in environment.items()
+                            if key
+                            in {
+                                "CUBICLE_AGENT_ROLE",
+                                "CUBICLE_ATTEMPT_ID",
+                                "CUBICLE_PARENT_ORCHESTRATOR_ID",
+                            }
+                        },
+                    }
+                ),
+                indent=2,
+            )
+        )
         with (run_dir / "normalized.jsonl").open("w") as normalized:
+
             def observe(line):
                 try:
                     record = json.loads(line)
@@ -252,7 +337,8 @@ def execute(engine, home, attempt_id):
                     record = {"type": "unparsed", "text": line}
                 if isinstance(record, dict):
                     for event in agent_events.normalize_many(
-                            assignment.config.backend, record, store.now().isoformat()):
+                        assignment.config.backend, record, store.now().isoformat()
+                    ):
                         normalized.write(json.dumps(event) + "\n")
                     normalized.flush()
 
@@ -260,18 +346,31 @@ def execute(engine, home, attempt_id):
             try:
                 code = execution.run_redacted(
                     args,
-                    str(Path(assignment.workspace).expanduser().resolve()), run_dir,
+                    str(Path(assignment.workspace).expanduser().resolve()),
+                    run_dir,
                     environment,
-                    max_seconds=assignment.config.max_seconds, record_observer=observe)
+                    max_seconds=assignment.config.max_seconds,
+                    record_observer=observe,
+                )
             except subprocess.TimeoutExpired:
                 code = 124
                 timed_out = True
-        file_metrics = execution_metrics.file_changes(before_files, execution_metrics.file_snapshot(
-            assignment.workspace, excluded_paths=(run_dir,)))
+        file_metrics = execution_metrics.file_changes(
+            before_files,
+            execution_metrics.file_snapshot(assignment.workspace, excluded_paths=(run_dir,)),
+        )
         temp = run_dir / "terminal.tmp"
-        temp.write_text(json.dumps({"exit_code": code, "timed_out": timed_out,
-            "exit_code_source": "harness_timeout" if timed_out else "process",
-            "file_metrics": file_metrics, "finished_at": store.now().isoformat()}))
+        temp.write_text(
+            json.dumps(
+                {
+                    "exit_code": code,
+                    "timed_out": timed_out,
+                    "exit_code_source": "harness_timeout" if timed_out else "process",
+                    "file_metrics": file_metrics,
+                    "finished_at": store.now().isoformat(),
+                }
+            )
+        )
         temp.replace(run_dir / "terminal.json")
         reconcile(engine, home, attempt_id)
     except Exception as exc:
@@ -282,17 +381,22 @@ def execute(engine, home, attempt_id):
         raise
     # Artifact failures are separate from worker execution, just like export failures.
     from cubicle import artifacts
+
     try:
         completed = inspect_attempt(engine, attempt_id)
         manifest = artifacts.capture(run_dir, assignment, completed["result"])
         artifact_result = {"artifact_status": "captured", "artifact_manifest": manifest}
     except Exception as exc:
-        artifact_result = {"artifact_status": "failed", "artifact_error": redaction.redact_text(str(exc))}
+        artifact_result = {
+            "artifact_status": "failed",
+            "artifact_error": redaction.redact_text(str(exc)),
+        }
     with Session(engine) as db, db.begin():
         attempt = db.get(store.Attempt, attempt_id, with_for_update=True)
         attempt.result = {**attempt.result, **artifact_result}
     # Export errors must never turn a completed assignment into an execution failure.
     from cubicle import telemetry
+
     telemetry.export_attempt(engine, home, attempt_id)
     return inspect_attempt(engine, attempt_id)
 
@@ -304,10 +408,13 @@ def cancel(engine, attempt_id):
             raise ValueError("Attempt is not running")
         pid = attempt.result["pid"]
         identity = attempt.result.get("process_start")
-        args = subprocess.run(["ps", "-p", str(pid), "-o", "args="],
-                              capture_output=True, text=True)
-        if (not identity or execution.process_start(pid) != identity or os.getpgid(pid) != pid
-                or f"cubicle.delegation {attempt_id}" not in args.stdout):
+        args = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True)
+        if (
+            not identity
+            or execution.process_start(pid) != identity
+            or os.getpgid(pid) != pid
+            or f"cubicle.delegation {attempt_id}" not in args.stdout
+        ):
             raise ValueError("Cannot verify manager process; no signal sent")
         attempt.status = "cancel_requested"
     try:
@@ -330,8 +437,10 @@ def recover(engine, home, attempt_id):
             identity = attempt.result.get("process_start")
             if not pid or not identity or execution.process_start(pid) != identity:
                 attempt.status = "unknown"
-                attempt.result = {**attempt.result, "recovery_detail":
-                    "No terminal evidence; manager identity unavailable. Review before retrying work."}
+                attempt.result = {
+                    **attempt.result,
+                    "recovery_detail": "No terminal evidence; manager identity unavailable. Review before retrying work.",
+                }
     return inspect_attempt(engine, attempt_id)
 
 

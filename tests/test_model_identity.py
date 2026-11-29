@@ -2,8 +2,9 @@ from cubicle.telemetry import model_identity
 
 
 def test_reported_model_takes_precedence_without_overwriting_request():
-    tags, name = model_identity({"backend": "claude", "model": "opus"},
-                                 {"observed_model": "claude-opus-4-6"})
+    tags, name = model_identity(
+        {"backend": "claude", "model": "opus"}, {"observed_model": "claude-opus-4-6"}
+    )
     assert tags["cubicle.requested_model"] == "opus"
     assert tags["cubicle.observed_model"] == "claude-opus-4-6"
     assert tags["cubicle.model_source"] == "reported"

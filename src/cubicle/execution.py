@@ -11,8 +11,7 @@ from cubicle import redaction
 
 def run_redacted(args, cwd, run_dir, env, max_seconds=None, record_observer=None):
     """Stream child output into private files, redacting before writing to disk."""
-    proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            env=env)
+    proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     selector = selectors.DefaultSelector()
     streams = {}
     started = time.monotonic()
@@ -30,7 +29,9 @@ def run_redacted(args, cwd, run_dir, env, max_seconds=None, record_observer=None
                 # A detached child may keep a pipe open after the CLI has exited.
                 for output, buffer, state in streams.values():
                     if buffer and not state["private_key"]:
-                        output.write(redaction.redact_text(buffer.decode("utf-8", errors="replace")))
+                        output.write(
+                            redaction.redact_text(buffer.decode("utf-8", errors="replace"))
+                        )
                         output.flush()
                 break
             for key, _ in ready:
@@ -82,11 +83,13 @@ def run_redacted(args, cwd, run_dir, env, max_seconds=None, record_observer=None
                 proc.kill()
                 proc.wait()
 
+
 def process_start(pid):
     """Return the process start identity without exposing its environment."""
     try:
-        result = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="],
-                                capture_output=True, text=True, check=False)
+        result = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True, check=False
+        )
     except OSError:
         return None
     return result.stdout.strip() if result.returncode == 0 else None

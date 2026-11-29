@@ -22,14 +22,21 @@ def model_identity(config, result):
     """Keep a requested model distinguishable from provider-reported identity."""
     requested = config.get("model") or "unknown"
     observed = result.get("observed_model") or "unknown"
-    source = "reported" if observed != "unknown" else (
-        "requested" if requested != "unknown" else "unknown")
+    source = (
+        "reported"
+        if observed != "unknown"
+        else ("requested" if requested != "unknown" else "unknown")
+    )
     model = observed if source == "reported" else requested
     label = f"{config['backend']} / {model} ({source})"
-    return {"cubicle.backend": config["backend"], "cubicle.requested_model": requested,
-            "cubicle.observed_model": observed, "cubicle.model": model,
-            "cubicle.model_source": source,
-            "cubicle.reasoning_effort": config.get("reasoning_effort") or "unspecified"}, label
+    return {
+        "cubicle.backend": config["backend"],
+        "cubicle.requested_model": requested,
+        "cubicle.observed_model": observed,
+        "cubicle.model": model,
+        "cubicle.model_source": source,
+        "cubicle.reasoning_effort": config.get("reasoning_effort") or "unspecified",
+    }, label
 
 
 def export_attempt(engine, home, attempt_id, tracking_uri=None):
@@ -52,12 +59,18 @@ def workspace_identity(assignment, run_dir):
     context_path = run_dir / "context.json"
     context = json.loads(context_path.read_text()) if context_path.exists() else {}
     environment = context.get("environment", {})
-    values = {"cubicle.workspace": assignment["workspace"],
-              "cubicle.repo_root": environment.get("repository_root"),
-              "cubicle.repo_branch": environment.get("branch"),
-              "cubicle.repo_commit": environment.get("revision")}
-    return redaction.redact({key: value.strip() if isinstance(value, str) and value.strip()
-                             else "unknown" for key, value in values.items()})
+    values = {
+        "cubicle.workspace": assignment["workspace"],
+        "cubicle.repo_root": environment.get("repository_root"),
+        "cubicle.repo_branch": environment.get("branch"),
+        "cubicle.repo_commit": environment.get("revision"),
+    }
+    return redaction.redact(
+        {
+            key: value.strip() if isinstance(value, str) and value.strip() else "unknown"
+            for key, value in values.items()
+        }
+    )
 
 
 def _export(engine, run_dir, attempt_id, tracking_uri):
@@ -98,11 +111,16 @@ def _export(engine, run_dir, attempt_id, tracking_uri):
     config = attempt["assignment"]["config"]
     identity, label = model_identity(config, result)
     workspace = workspace_identity(attempt["assignment"], run_dir)
-    tags = {**identity, **workspace, "cubicle.attempt_id": attempt_id, "mlflow.traceName": label,
-            "cubicle.task_name": attempt["assignment"].get("task_name") or (
-                attempt["assignment"]["objective"].splitlines()[0][:120]),
-            "cubicle.task_category": attempt["assignment"].get("category", "other"),
-            "cubicle.orchestrator_session": attempt["assignment"]["orchestrator_session"]}
+    tags = {
+        **identity,
+        **workspace,
+        "cubicle.attempt_id": attempt_id,
+        "mlflow.traceName": label,
+        "cubicle.task_name": attempt["assignment"].get("task_name")
+        or (attempt["assignment"]["objective"].splitlines()[0][:120]),
+        "cubicle.task_category": attempt["assignment"].get("category", "other"),
+        "cubicle.orchestrator_session": attempt["assignment"]["orchestrator_session"],
+    }
     rubric = attempt["assignment"].get("rubric")
     if rubric is not None:
         tags["cubicle.rubric_version"] = rubric["version"]
@@ -113,10 +131,14 @@ def _export(engine, run_dir, attempt_id, tracking_uri):
         tags["cubicle.comparison_case"] = attempt["assignment"]["comparison_case"]
     run_id = result.get("mlflow_run_id")
     if not run_id:
-        existing = client.search_runs([experiment_id],
-                                      f"tags.`cubicle.attempt_id` = '{attempt_id}'", max_results=1)
-        run_id = existing[0].info.run_id if existing else client.create_run(
-            experiment_id, tags=tags).info.run_id
+        existing = client.search_runs(
+            [experiment_id], f"tags.`cubicle.attempt_id` = '{attempt_id}'", max_results=1
+        )
+        run_id = (
+            existing[0].info.run_id
+            if existing
+            else client.create_run(experiment_id, tags=tags).info.run_id
+        )
         _update(engine, attempt_id, mlflow_run_id=run_id, tracking_uri=uri)
     # Refresh existing runs as well as new ones when metadata is improved or corrected.
     for key, value in {**tags, "mlflow.runName": f"{label} / {attempt_id[:8]}"}.items():
@@ -135,93 +157,155 @@ def _export(engine, run_dir, attempt_id, tracking_uri):
     rows = [json.loads(line) for line in normalized_path.read_text().splitlines()]
     for path in sorted((run_dir / "hooks").glob("*.json")):
         hook = redaction.redact(json.loads(path.read_text()))
-        if hook.get("owner_id", attempt_id) != attempt_id or hook.get("owner_role", "worker") != "worker":
+        if (
+            hook.get("owner_id", attempt_id) != attempt_id
+            or hook.get("owner_role", "worker") != "worker"
+        ):
             raise ValueError("Hook ownership does not match exported worker")
-        rows.append({"kind": "hook", "payload": hook, "source": "hook",
-                     "timestamp": hook.get("observed_at"),
-                     "timestamp_provenance": "observed" if hook.get("observed_at") else "unavailable"})
+        rows.append(
+            {
+                "kind": "hook",
+                "payload": hook,
+                "source": "hook",
+                "timestamp": hook.get("observed_at"),
+                "timestamp_provenance": "observed" if hook.get("observed_at") else "unavailable",
+            }
+        )
+
     # Stable IDs make a retry an upsert rather than a second trace or second set of spans.
     def span(index, event=None):
         at = event.get("timestamp") if event else None
         instant = int(datetime.fromisoformat(at).timestamp() * 1e9) if at else start_ns
         span_id = hashlib.sha256(f"{attempt_id}:{index}".encode()).hexdigest()[:16]
-        attributes = {"mlflow.traceRequestId": json.dumps(trace_id),
-                      "mlflow.spanType": json.dumps("UNKNOWN" if event else "AGENT"),
-                      "mlflow.spanInputs": json.dumps(event or attempt["assignment"]),
-                      "mlflow.spanOutputs": json.dumps(event["payload"] if event else result),
-                      "cubicle.timing_provenance": json.dumps(
-                          event["timestamp_provenance"] if event else "execution_wall_clock")}
+        attributes = {
+            "mlflow.traceRequestId": json.dumps(trace_id),
+            "mlflow.spanType": json.dumps("UNKNOWN" if event else "AGENT"),
+            "mlflow.spanInputs": json.dumps(event or attempt["assignment"]),
+            "mlflow.spanOutputs": json.dumps(event["payload"] if event else result),
+            "cubicle.timing_provenance": json.dumps(
+                event["timestamp_provenance"] if event else "execution_wall_clock"
+            ),
+        }
         if event is None:
-            attributes.update({key: json.dumps(value) for key, value in
-                               {**identity, **workspace}.items()})
+            attributes.update(
+                {key: json.dumps(value) for key, value in {**identity, **workspace}.items()}
+            )
             if identity["cubicle.model_source"] == "reported":
                 attributes["mlflow.llm.model"] = json.dumps(identity["cubicle.observed_model"])
-        return Span.from_dict({
-            "name": f"observed.{event['kind']}" if event else label,
-            "trace_id": trace_id, "span_id": "0x" + span_id,
-            "parent_span_id": "0x" + root_id if event else "",
-            "start_time_unix_nano": instant if event else start_ns,
-            "end_time_unix_nano": instant if event else end_ns,
-            "status": {"code": "OK" if event or attempt["status"] == "succeeded" else "ERROR"},
-            "attributes": attributes})
+        return Span.from_dict(
+            {
+                "name": f"observed.{event['kind']}" if event else label,
+                "trace_id": trace_id,
+                "span_id": "0x" + span_id,
+                "parent_span_id": "0x" + root_id if event else "",
+                "start_time_unix_nano": instant if event else start_ns,
+                "end_time_unix_nano": instant if event else end_ns,
+                "status": {"code": "OK" if event or attempt["status"] == "succeeded" else "ERROR"},
+                "attributes": attributes,
+            }
+        )
 
     root_id = hashlib.sha256(f"{attempt_id}:root".encode()).hexdigest()[:16]
-    spans = [span("root"), *(span("hook:" + event["payload"]["event_id"]
-        if event.get("source") == "hook" else index, event) for index, event in enumerate(rows))]
+    spans = [
+        span("root"),
+        *(
+            span(
+                "hook:" + event["payload"]["event_id"] if event.get("source") == "hook" else index,
+                event,
+            )
+            for index, event in enumerate(rows)
+        ),
+    ]
     assessments = []
     for key, value in measurements.items():
         if value is None:
             continue
-        feedback = Feedback(name=key, value=value,
-            source=AssessmentSource("CODE", "cubicle.execution_metrics.v1"), trace_id=trace_id,
+        feedback = Feedback(
+            name=key,
+            value=value,
+            source=AssessmentSource("CODE", "cubicle.execution_metrics.v1"),
+            trace_id=trace_id,
             create_time_ms=int(end.timestamp() * 1000),
             rationale="Observed execution measurement, not an outcome grade. See metrics.json "
-                      "for file scope and provider-reported token accounting.",
-            metadata={"assessment_kind": "measurement", "evidence": "metrics.json"})
-        feedback.assessment_id = "a-" + uuid.uuid5(uuid.NAMESPACE_URL,
-            f"{attempt_id}/measurement/v1/{key}").hex
+            "for file scope and provider-reported token accounting.",
+            metadata={"assessment_kind": "measurement", "evidence": "metrics.json"},
+        )
+        feedback.assessment_id = (
+            "a-" + uuid.uuid5(uuid.NAMESPACE_URL, f"{attempt_id}/measurement/v1/{key}").hex
+        )
         assessments.append(feedback)
     for item in result.get("evaluations", []):
-        feedback = Feedback(name=item["name"], value=item["value"], rationale=item["rationale"],
-                            source=AssessmentSource(item["source_type"], item["evaluator"]),
-                            trace_id=trace_id, create_time_ms=item["created_at_ms"],
-                            metadata={"rubric_version": item["rubric_version"],
-                                      "assessment_kind": item.get("kind", "dimension"),
-                                      "dimension_definition": json.dumps(item.get("definition")),
-                                      "review_attempt_id": item.get("review_attempt_id", ""),
-                                      "reviewer_config": json.dumps(item.get("reviewer_config")),
-                                      "evidence": json.dumps(item["evidence"])})
+        feedback = Feedback(
+            name=item["name"],
+            value=item["value"],
+            rationale=item["rationale"],
+            source=AssessmentSource(item["source_type"], item["evaluator"]),
+            trace_id=trace_id,
+            create_time_ms=item["created_at_ms"],
+            metadata={
+                "rubric_version": item["rubric_version"],
+                "assessment_kind": item.get("kind", "dimension"),
+                "dimension_definition": json.dumps(item.get("definition")),
+                "review_attempt_id": item.get("review_attempt_id", ""),
+                "reviewer_config": json.dumps(item.get("reviewer_config")),
+                "evidence": json.dumps(item["evidence"]),
+            },
+        )
         feedback.assessment_id = item["id"]
         assessments.append(feedback)
     # MLflow expands a session into turns across runs. Sharing the orchestrator ID
     # here can navigate from one worker run to a different worker's first trace.
-    metadata = {"mlflow.sourceRun": run_id, "mlflow.trace.session": attempt_id,
-                "cubicle.orchestrator_session": tags["cubicle.orchestrator_session"],
-                "cubicle.exported_at": store.now().isoformat()}
+    metadata = {
+        "mlflow.sourceRun": run_id,
+        "mlflow.trace.session": attempt_id,
+        "cubicle.orchestrator_session": tags["cubicle.orchestrator_session"],
+        "cubicle.exported_at": store.now().isoformat(),
+    }
     if result.get("usage"):
         metadata["mlflow.trace.tokenUsage"] = json.dumps(result["usage"])
     info = TraceInfo(
         trace_id=trace_id,
-        trace_location=TraceLocation.from_dict({"type": "MLFLOW_EXPERIMENT",
-            "mlflow_experiment": MlflowExperimentLocation(experiment_id).to_dict()}),
+        trace_location=TraceLocation.from_dict(
+            {
+                "type": "MLFLOW_EXPERIMENT",
+                "mlflow_experiment": MlflowExperimentLocation(experiment_id).to_dict(),
+            }
+        ),
         request_time=int(start.timestamp() * 1000),
         execution_duration=max(0, int((end - start).total_seconds() * 1000)),
         state=TraceState.OK if attempt["status"] == "succeeded" else TraceState.ERROR,
-        client_request_id=attempt_id, tags=tags, trace_metadata=metadata,
+        client_request_id=attempt_id,
+        tags=tags,
+        trace_metadata=metadata,
         request_preview=attempt["assignment"]["objective"][:1000],
-        response_preview=(result.get("final_response") or "")[:1000], assessments=assessments)
+        response_preview=(result.get("final_response") or "")[:1000],
+        assessments=assessments,
+    )
     tracing.log_spans(experiment_id, spans)
     tracing.start_trace(info)
     # Explicitly update mutable tags so replay also relabels already-exported traces.
     tracing.set_trace_tags(trace_id, tags)
     client.log_dict(run_id, attempt, "attempt.json")
     from cubicle.evaluation import grading_status
+
     client.log_dict(run_id, grading_status(attempt), "grading.json")
-    client.log_dict(run_id, {"measurements": measurements,
-        "file_measurement": result.get("file_metrics", {}).get("file_measurement"),
-        "raw_reported_usage": result.get("usage"),
-        "exit_code_source": terminal.get("exit_code_source", "unknown")}, "metrics.json")
-    for filename in ("context.json", "launch.json", "normalized.jsonl", "stdout.jsonl", "stderr.log"):
+    client.log_dict(
+        run_id,
+        {
+            "measurements": measurements,
+            "file_measurement": result.get("file_metrics", {}).get("file_measurement"),
+            "raw_reported_usage": result.get("usage"),
+            "exit_code_source": terminal.get("exit_code_source", "unknown"),
+        },
+        "metrics.json",
+    )
+    for filename in (
+        "context.json",
+        "launch.json",
+        "normalized.jsonl",
+        "stdout.jsonl",
+        "stderr.log",
+    ):
         path = run_dir / filename
         if path.exists():
             client.log_artifact(run_id, str(path), "evidence")
@@ -234,10 +318,27 @@ def _export(engine, run_dir, attempt_id, tracking_uri):
         client.log_artifacts(run_id, str(artifact_dir), "artifacts")
     for key, value in measurements.items():
         if isinstance(value, (int, float)):
-            client.log_metric(run_id, key, int(value) if isinstance(value, bool) else value,
-                              timestamp=int(end.timestamp() * 1000), step=0)
+            client.log_metric(
+                run_id,
+                key,
+                int(value) if isinstance(value, bool) else value,
+                timestamp=int(end.timestamp() * 1000),
+                step=0,
+            )
     client.set_terminated(run_id, "FINISHED" if attempt["status"] == "succeeded" else "FAILED")
-    _update(engine, attempt_id, export_status="exported", export_error=None,
-            mlflow_trace_id=trace_id, mlflow_run_id=run_id, tracking_uri=uri)
-    return {"attempt_id": attempt_id, "export_status": "exported", "trace_id": trace_id,
-            "run_id": run_id, "tracking_uri": uri}
+    _update(
+        engine,
+        attempt_id,
+        export_status="exported",
+        export_error=None,
+        mlflow_trace_id=trace_id,
+        mlflow_run_id=run_id,
+        tracking_uri=uri,
+    )
+    return {
+        "attempt_id": attempt_id,
+        "export_status": "exported",
+        "trace_id": trace_id,
+        "run_id": run_id,
+        "tracking_uri": uri,
+    }

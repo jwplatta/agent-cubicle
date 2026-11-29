@@ -19,13 +19,19 @@ def collect(path, *, engine=None, home=None):
     if path.parent.name != "hooks" or path.suffix != ".json":
         raise ValueError("Invalid hook event path")
     owner = path.parent.parent
-    if owner.parent not in tuple(home / name for name in (
-            "supervisors", "orchestrators", "runs", "attempts", "sessions")):
+    if owner.parent not in tuple(
+        home / name for name in ("supervisors", "orchestrators", "runs", "attempts", "sessions")
+    ):
         raise ValueError("Invalid event owner")
     identity = owner.name
     record = json.loads(path.read_text())
-    role = ("cli" if owner.parent.name == "sessions" else
-            "worker" if owner.parent.name in {"runs", "attempts"} else "orchestrator")
+    role = (
+        "cli"
+        if owner.parent.name == "sessions"
+        else "worker"
+        if owner.parent.name in {"runs", "attempts"}
+        else "orchestrator"
+    )
     if record.get("owner_role", role) != role or record.get("owner_id", identity) != identity:
         raise ValueError("Hook owner metadata does not match spool path")
     for key, value in dotenv_values(home / ".env").items():
@@ -38,27 +44,45 @@ def collect(path, *, engine=None, home=None):
         raise ValueError("Unsupported database dialect")
     store.initialize_database(engine)
     statement = insert(store.HookEvent).values(
-        id=f"{identity}:hook:{record['event_id']}", owner_id=identity, owner_role=role,
-        backend=record.get("backend"), native_session_id=record.get("native_session_id") or
-            record["payload"].get("session_id") or record["payload"].get("conversationId"),
-        event_type=record["event_type"], payload=record["payload"], observed_at=record.get("observed_at"))
+        id=f"{identity}:hook:{record['event_id']}",
+        owner_id=identity,
+        owner_role=role,
+        backend=record.get("backend"),
+        native_session_id=record.get("native_session_id")
+        or record["payload"].get("session_id")
+        or record["payload"].get("conversationId"),
+        event_type=record["event_type"],
+        payload=record["payload"],
+        observed_at=record.get("observed_at"),
+    )
     statement = statement.on_conflict_do_nothing(index_elements=["id"])
     with engine.begin() as connection:
         connection.execute(statement)
-        if (owner.parent.name == "orchestrators" and record["event_type"] == "session_end"
-                and not (owner / "owner.json").exists()):
+        if (
+            owner.parent.name == "orchestrators"
+            and record["event_type"] == "session_end"
+            and not (owner / "owner.json").exists()
+        ):
             from sqlalchemy import update
-            connection.execute(update(store.OrchestratorSession).where(
-                store.OrchestratorSession.id == identity,
-                store.OrchestratorSession.status == "active").values(status="ended"))
 
+            connection.execute(
+                update(store.OrchestratorSession)
+                .where(
+                    store.OrchestratorSession.id == identity,
+                    store.OrchestratorSession.status == "active",
+                )
+                .values(status="ended")
+            )
 
 
 def collect_pending(home):
     """Retry hook spool files after a previous collector failure."""
     failures = 0
-    paths = (path for root in ("supervisors", "orchestrators", "runs", "attempts", "sessions")
-             for path in (Path(home) / root).glob("*/hooks/*.json"))
+    paths = (
+        path
+        for root in ("supervisors", "orchestrators", "runs", "attempts", "sessions")
+        for path in (Path(home) / root).glob("*/hooks/*.json")
+    )
     for path in paths:
         try:
             collect(path)

@@ -12,8 +12,9 @@ from cubicle import cli, store
 from cubicle.agents import AgentConfig
 from cubicle.worker_models import resolve
 
-spec = importlib.util.spec_from_file_location("demo_agent_mlflow", Path(__file__).parents[1]
-                                            / "scripts/demo_agent_mlflow.py")
+spec = importlib.util.spec_from_file_location(
+    "demo_agent_mlflow", Path(__file__).parents[1] / "scripts/demo_agent_mlflow.py"
+)
 demo = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(demo)
 
@@ -21,7 +22,9 @@ spec.loader.exec_module(demo)
 def test_orchestrated_mode_launches_orchestrate_and_audits_linked_workers(tmp_path, monkeypatch):
     original = tmp_path / "original"
     original.mkdir()
-    (original / "config.yaml").write_text("orchestrator:\n  backend: claude\n  reasoning_effort: low\n")
+    (original / "config.yaml").write_text(
+        "orchestrator:\n  backend: claude\n  reasoning_effort: low\n"
+    )
     home = tmp_path / "demo"
     home.mkdir()
     engine = create_engine(f"sqlite:///{home / 'attempts.db'}")
@@ -29,6 +32,7 @@ def test_orchestrated_mode_launches_orchestrate_and_audits_linked_workers(tmp_pa
     configs = [resolve(AgentConfig("claude")), resolve(AgentConfig("codex"))]
     commands = []
     parent = str(uuid.uuid4())
+
     def fake_run(command, **kwargs):
         commands.append(command)
         if command[0] == "git":
@@ -36,25 +40,36 @@ def test_orchestrated_mode_launches_orchestrate_and_audits_linked_workers(tmp_pa
         else:
             assert command[3] == "orchestrate"
             assert kwargs["env"]["CUBICLE_HOME"] == str(home)
-            assert kwargs["env"]["CUBICLE_DATABASE_URL"] == engine.url.render_as_string(hide_password=False)
+            assert kwargs["env"]["CUBICLE_DATABASE_URL"] == engine.url.render_as_string(
+                hide_password=False
+            )
             with Session(engine) as db, db.begin():
                 db.add(store.OrchestratorSession(id=parent, backend="claude", config={}))
                 for index, selected in enumerate(configs):
                     assignment = demo.demo_assignment(home / f"worker-{index}", selected, parent)
-                    attempt = store.Attempt(assignment=asdict(assignment), status="succeeded",
-                                            result={"export_status": "exported"})
+                    attempt = store.Attempt(
+                        assignment=asdict(assignment),
+                        status="succeeded",
+                        result={"export_status": "exported"},
+                    )
                     db.add(attempt)
                     db.flush()
                     path = demo.delegation.directory(home, attempt.id)
                     path.mkdir(parents=True)
-                    (path / "launch.json").write_text(json.dumps({"owner_role": "worker",
-                                                                 "attempt_id": attempt.id}))
+                    (path / "launch.json").write_text(
+                        json.dumps({"owner_role": "worker", "attempt_id": attempt.id})
+                    )
         return SimpleNamespace(returncode=0)
+
     monkeypatch.setattr(demo.subprocess, "run", fake_run)
+
     def no_direct_dispatch(*args, **kwargs):
         raise AssertionError("Python must not directly dispatch workers in orchestrator mode")
+
     monkeypatch.setattr(demo.delegation, "delegate", no_direct_dispatch)
-    args = SimpleNamespace(orchestrator_backend=None, orchestrator_model=None, orchestrator_effort=None)
+    args = SimpleNamespace(
+        orchestrator_backend=None, orchestrator_model=None, orchestrator_effort=None
+    )
     assert demo.run_orchestrated(args, home, engine, home / "fixture", configs, original) == 0
     plan = json.loads((home / "demo-plan.json").read_text())
     assert len(plan["assignments"]) == 2
@@ -75,8 +90,10 @@ def test_managed_launch_keeps_explicit_demo_database(monkeypatch, tmp_path):
     monkeypatch.setenv("CUBICLE_AGENT_ROLE", "orchestrator")
     monkeypatch.setenv("CUBICLE_DATABASE_URL", "sqlite:///demo.db")
     observed = {}
+
     def fake_exec(path, argv, env):
         observed.update(env)
+
     monkeypatch.setattr(cli.os, "execvpe", fake_exec)
     cli.launch_agent("codex", [])
     assert observed["CUBICLE_DATABASE_URL"] == "sqlite:///demo.db"

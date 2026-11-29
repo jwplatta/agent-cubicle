@@ -7,7 +7,7 @@ def test_codex_hook_registration_preserves_unrelated_settings(tmp_path):
     import tomllib
 
     path = tmp_path / "config.toml"
-    path.write_text('''# Keep this comment
+    path.write_text("""# Keep this comment
 model = "example"
 [features]
 other = true
@@ -19,14 +19,20 @@ type = "command"
 command = "echo keep"
 [mcp_servers.example]
 command = "example"
-''')
+""")
     cli.update_codex_toml(path, "/tmp/cubicle-hook.py", ["PreToolUse", "Stop"])
     cli.update_codex_toml(path, "/tmp/cubicle-hook.py", ["PreToolUse", "Stop"])
     data = tomllib.loads(path.read_text())
     assert data["mcp_servers"]["example"]["command"] == "example"
     assert data["features"]["other"] is True
-    assert sum(h["name"] == "cubicle-telemetry" for group in data["hooks"]["PreToolUse"]
-               for h in group["hooks"]) == 1
+    assert (
+        sum(
+            h["name"] == "cubicle-telemetry"
+            for group in data["hooks"]["PreToolUse"]
+            for h in group["hooks"]
+        )
+        == 1
+    )
     assert "# Keep this comment" in path.read_text()
     cli.remove_codex_toml(path, "/tmp/cubicle-hook.py")
     data = tomllib.loads(path.read_text())
@@ -181,6 +187,7 @@ def test_init_preserves_config_and_deploys_versioned_prompt(monkeypatch, tmp_pat
 
 def test_agy_mcp_registration_preserves_other_servers_and_rejects_conflict(monkeypatch, tmp_path):
     import json
+
     monkeypatch.setattr(cli, "CUBICLE_HOME", tmp_path / "home")
     path = tmp_path / "mcp_config.json"
     path.write_text(json.dumps({"mcpServers": {"other": {"command": "other"}}}))

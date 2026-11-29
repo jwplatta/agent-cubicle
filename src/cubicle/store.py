@@ -45,6 +45,7 @@ class OrchestratorSession(Base):
 
 class HookEvent(Base):
     """One capture schema for native hooks from every CLI session."""
+
     __tablename__ = "hook_events"
     id: Mapped[str] = mapped_column(String(100), primary_key=True)
     owner_id: Mapped[str] = mapped_column(String(36), index=True)
@@ -73,7 +74,9 @@ def initialize_database(engine):
             connection.execute(text("SELECT pg_advisory_xact_lock(532604923)"))
         tables = set(inspect(connection).get_table_names())
         if "cubicle_schema_version" in tables:
-            version = connection.execute(text("SELECT version FROM cubicle_schema_version")).scalar_one()
+            version = connection.execute(
+                text("SELECT version FROM cubicle_schema_version")
+            ).scalar_one()
             if version == 1:
                 legacy_schema.SupervisorEvent.__table__.create(connection, checkfirst=False)
                 version = 2
@@ -88,7 +91,11 @@ def initialize_database(engine):
                 connection.execute(text("UPDATE cubicle_schema_version SET version = 4"))
             if version == 4:
                 connection.execute(text("ALTER TABLE nodes ADD COLUMN current_run_id VARCHAR(36)"))
-                connection.execute(text("UPDATE nodes SET current_run_id = (SELECT id FROM runs WHERE runs.node_id = nodes.id ORDER BY created_at DESC, id DESC LIMIT 1)"))
+                connection.execute(
+                    text(
+                        "UPDATE nodes SET current_run_id = (SELECT id FROM runs WHERE runs.node_id = nodes.id ORDER BY created_at DESC, id DESC LIMIT 1)"
+                    )
+                )
                 version = 5
                 connection.execute(text("UPDATE cubicle_schema_version SET version = 5"))
             if version == 5:
@@ -116,8 +123,12 @@ def initialize_database(engine):
             if version != 10:
                 raise ValueError(f"Unsupported database schema version: {version}")
             return
-        if tables.intersection(set(Base.metadata.tables) | set(legacy_schema.LegacyBase.metadata.tables)):
-            raise ValueError("Cubicle tables exist without a schema version; refusing to modify them")
+        if tables.intersection(
+            set(Base.metadata.tables) | set(legacy_schema.LegacyBase.metadata.tables)
+        ):
+            raise ValueError(
+                "Cubicle tables exist without a schema version; refusing to modify them"
+            )
         Base.metadata.create_all(connection)
         connection.execute(text("CREATE TABLE cubicle_schema_version (version INTEGER NOT NULL)"))
         connection.execute(text("INSERT INTO cubicle_schema_version (version) VALUES (10)"))
@@ -126,9 +137,17 @@ def initialize_database(engine):
 def _migrate_hook_events(connection, original_tables):
     """Copy historical hooks once; keep old tables as immutable history."""
     from cubicle import legacy_schema
-    sources = [("supervisor_events", legacy_schema.SupervisorEvent.__table__, "orchestrator", "supervisor_id"),
-               ("agent_attempt_events", legacy_schema.AttemptEvent.__table__, "worker", "attempt_id"),
-               ("events", legacy_schema.Event.__table__, "worker", "run_id")]
+
+    sources = [
+        (
+            "supervisor_events",
+            legacy_schema.SupervisorEvent.__table__,
+            "orchestrator",
+            "supervisor_id",
+        ),
+        ("agent_attempt_events", legacy_schema.AttemptEvent.__table__, "worker", "attempt_id"),
+        ("events", legacy_schema.Event.__table__, "worker", "run_id"),
+    ]
     for name, table, role, owner_field in sources:
         if name not in original_tables:
             continue
@@ -142,7 +161,14 @@ def _migrate_hook_events(connection, original_tables):
             created = row.get("created_at")
             payload = row["payload"]
             native = payload.get("session_id") or payload.get("conversationId")
-            connection.execute(HookEvent.__table__.insert().values(id=event_id, owner_id=owner,
-                owner_role=role, native_session_id=native,
-                event_type=row["event_type"], payload=payload,
-                observed_at=observed or (created.isoformat() if created else None)))
+            connection.execute(
+                HookEvent.__table__.insert().values(
+                    id=event_id,
+                    owner_id=owner,
+                    owner_role=role,
+                    native_session_id=native,
+                    event_type=row["event_type"],
+                    payload=payload,
+                    observed_at=observed or (created.isoformat() if created else None),
+                )
+            )

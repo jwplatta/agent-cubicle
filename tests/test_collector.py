@@ -17,8 +17,15 @@ def test_supervisor_hook_collection_is_idempotent(monkeypatch, tmp_path):
     directory = tmp_path / "supervisors" / supervisor_id / "hooks"
     directory.mkdir(parents=True)
     path = directory / (event_id + ".json")
-    path.write_text(json.dumps({"event_id": event_id, "event_type": "session_start", "payload": {
-        "message": "synthetic-collector-secret-xyz"}}))
+    path.write_text(
+        json.dumps(
+            {
+                "event_id": event_id,
+                "event_type": "session_start",
+                "payload": {"message": "synthetic-collector-secret-xyz"},
+            }
+        )
+    )
     collector.collect(path)
     collector.collect(path)
     with Session(engine) as db:
@@ -36,7 +43,9 @@ def test_worker_hook_collection_and_replay_are_idempotent(monkeypatch, tmp_path)
     store.initialize_database(engine)
     legacy_schema.LegacyBase.metadata.create_all(engine)
     with Session(engine) as db, db.begin():
-        task = legacy_schema.Task(title="Test", objective="Test collection", project="test", kind="other")
+        task = legacy_schema.Task(
+            title="Test", objective="Test collection", project="test", kind="other"
+        )
         db.add(task)
         db.flush()
         node = legacy_schema.Node(task_id=task.id, title="Node", objective="Check")

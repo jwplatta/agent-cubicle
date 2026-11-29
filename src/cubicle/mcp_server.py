@@ -6,8 +6,11 @@ from mcp.server.fastmcp import FastMCP
 from cubicle import delegation, evaluation, store
 from cubicle.agents import AgentConfig, Assignment
 
-mcp = FastMCP("Cubicle", host=os.environ.get("CUBICLE_MCP_HOST", "127.0.0.1"),
-              port=int(os.environ.get("CUBICLE_MCP_PORT", "8765")))
+mcp = FastMCP(
+    "Cubicle",
+    host=os.environ.get("CUBICLE_MCP_HOST", "127.0.0.1"),
+    port=int(os.environ.get("CUBICLE_MCP_PORT", "8765")),
+)
 _engine = None
 
 
@@ -19,15 +22,26 @@ def get_engine():
 
 
 @mcp.tool()
-def delegate_assignment(objective: str, workspace: str, context: list[str],
-                        outputs: list[str], completion_criteria: list[str],
-                        orchestrator_session: str, backend: str, model: str | None = None,
-                        max_turns: int | None = None, session_id: str | None = None,
-                        comparison_case: str | None = None,
-                        previous_attempt: str | None = None, max_seconds: int = 600,
-                        reasoning_effort: str | None = None, task_name: str | None = None,
-                        category: str = "other", grading_dimensions: list[str] | None = None,
-                        artifact_files: list[str] | None = None) -> dict:
+def delegate_assignment(
+    objective: str,
+    workspace: str,
+    context: list[str],
+    outputs: list[str],
+    completion_criteria: list[str],
+    orchestrator_session: str,
+    backend: str,
+    model: str | None = None,
+    max_turns: int | None = None,
+    session_id: str | None = None,
+    comparison_case: str | None = None,
+    previous_attempt: str | None = None,
+    max_seconds: int = 600,
+    reasoning_effort: str | None = None,
+    task_name: str | None = None,
+    category: str = "other",
+    grading_dimensions: list[str] | None = None,
+    artifact_files: list[str] | None = None,
+) -> dict:
     """Launch one bounded worker assignment without creating a task graph.
 
     Context entries are supplied contents, not automatically loaded file paths.
@@ -35,14 +49,21 @@ def delegate_assignment(objective: str, workspace: str, context: list[str],
     """
     if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
         raise ValueError("Host worker execution is disabled for this MCP server")
-    assignment = Assignment(objective, workspace, tuple(context), tuple(outputs),
-                            tuple(completion_criteria), orchestrator_session,
-                            AgentConfig(backend, model, max_turns, session_id, max_seconds,
-                                        reasoning_effort),
-                            comparison_case, previous_attempt, task_name=task_name,
-                            category=category, grading_dimensions=(tuple(grading_dimensions)
-                                if grading_dimensions is not None else None),
-                            artifact_files=tuple(artifact_files or ()))
+    assignment = Assignment(
+        objective,
+        workspace,
+        tuple(context),
+        tuple(outputs),
+        tuple(completion_criteria),
+        orchestrator_session,
+        AgentConfig(backend, model, max_turns, session_id, max_seconds, reasoning_effort),
+        comparison_case,
+        previous_attempt,
+        task_name=task_name,
+        category=category,
+        grading_dimensions=(tuple(grading_dimensions) if grading_dimensions is not None else None),
+        artifact_files=tuple(artifact_files or ()),
+    )
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
     return delegation.delegate(get_engine(), home, assignment)
 
@@ -51,6 +72,7 @@ def delegate_assignment(objective: str, workspace: str, context: list[str],
 def list_worker_models() -> dict:
     """List approved worker models, aliases, supported efforts, and explicit defaults."""
     from cubicle.worker_models import catalog
+
     return catalog()
 
 
@@ -58,6 +80,7 @@ def list_worker_models() -> dict:
 def list_evaluation_config() -> dict:
     """List normalized task categories, available dimensions, and default grading selections."""
     from cubicle.rubrics import catalog
+
     return catalog()
 
 
@@ -65,6 +88,7 @@ def list_evaluation_config() -> dict:
 def get_orchestrator_session(session_id: str | None = None) -> dict:
     """Inspect this orchestrator's saved prompt/configuration and linked worker attempts."""
     from cubicle.orchestration import inspect_session
+
     identity = session_id or os.environ.get("CUBICLE_ORCHESTRATOR_ID")
     if not identity:
         raise ValueError("No orchestrator session ID supplied")
@@ -76,15 +100,31 @@ def get_orchestrator_events(session_id: str | None = None, limit: int = 50) -> l
     """Read available orchestrator hooks; worker-owned hooks are not included."""
     from sqlalchemy import select
     from sqlalchemy.orm import Session
+
     identity = session_id or os.environ.get("CUBICLE_ORCHESTRATOR_ID")
     if not identity or not 1 <= limit <= 100:
         raise ValueError("Supply a session ID and limit between 1 and 100")
     with Session(get_engine()) as db:
-        rows = list(db.scalars(select(store.HookEvent).where(
-            store.HookEvent.owner_id == identity, store.HookEvent.owner_role == "orchestrator").order_by(
-                store.HookEvent.created_at.desc()).limit(limit)))
-        return [{"id": row.id, "type": row.event_type, "payload": row.payload,
-                 "recorded_at": row.created_at.isoformat()} for row in reversed(rows)]
+        rows = list(
+            db.scalars(
+                select(store.HookEvent)
+                .where(
+                    store.HookEvent.owner_id == identity,
+                    store.HookEvent.owner_role == "orchestrator",
+                )
+                .order_by(store.HookEvent.created_at.desc())
+                .limit(limit)
+            )
+        )
+        return [
+            {
+                "id": row.id,
+                "type": row.event_type,
+                "payload": row.payload,
+                "recorded_at": row.created_at.isoformat(),
+            }
+            for row in reversed(rows)
+        ]
 
 
 @mcp.tool()
@@ -97,20 +137,29 @@ def get_attempt(attempt_id: str) -> dict:
 
 
 @mcp.tool()
-def start_attempt_review(attempt_id: str, backend: str, model: str | None = None,
-                          reasoning_effort: str | None = None, max_seconds: int = 600) -> dict:
+def start_attempt_review(
+    attempt_id: str,
+    backend: str,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
+    max_seconds: int = 600,
+) -> dict:
     """Launch an optional CLI reviewer against frozen artifacts and the saved task rubric."""
     if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
         raise ValueError("Host worker execution is disabled for this MCP server")
     from cubicle import reviews
+
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
-    return reviews.start(get_engine(), home, attempt_id, backend, model, reasoning_effort, max_seconds)
+    return reviews.start(
+        get_engine(), home, attempt_id, backend, model, reasoning_effort, max_seconds
+    )
 
 
 @mcp.tool()
 def import_attempt_review(attempt_id: str, review_attempt_id: str) -> dict:
     """Validate captured reviewer scores and attach them to the target without rerunning workers."""
     from cubicle import reviews
+
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
     return reviews.import_assessments(get_engine(), home, attempt_id, review_attempt_id)
 
@@ -142,22 +191,38 @@ def recover_attempt(attempt_id: str) -> dict:
 def export_attempt(attempt_id: str) -> dict:
     """Export or retry completed telemetry without rerunning the worker."""
     from cubicle import telemetry
+
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
     return telemetry.export_attempt(get_engine(), home, attempt_id)
 
 
 @mcp.tool()
-def record_attempt_evaluation(attempt_id: str, name: str, value: bool | str | float,
-                              evaluator: str, rubric_version: str, rationale: str,
-                              evidence: list[str], source_type: str = "HUMAN") -> dict:
+def record_attempt_evaluation(
+    attempt_id: str,
+    name: str,
+    value: bool | str | float,
+    evaluator: str,
+    rubric_version: str,
+    rationale: str,
+    evidence: list[str],
+    source_type: str = "HUMAN",
+) -> dict:
     """Record an attributed assessment; use HUMAN only for actual human feedback."""
-    return evaluation.record(get_engine(), attempt_id, name, value, evaluator, rubric_version,
-                             rationale, evidence, source_type)
+    return evaluation.record(
+        get_engine(),
+        attempt_id,
+        name,
+        value,
+        evaluator,
+        rubric_version,
+        rationale,
+        evidence,
+        source_type,
+    )
 
 
 @mcp.tool()
-def run_attempt_check(attempt_id: str, name: str, argv: list[str],
-                       rubric_version: str) -> dict:
+def run_attempt_check(attempt_id: str, name: str, argv: list[str], rubric_version: str) -> dict:
     """Run a task-specific executable check and record its evidence and verdict."""
     if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
         raise ValueError("Host execution is disabled for this MCP server")
@@ -169,15 +234,27 @@ def run_attempt_check(attempt_id: str, name: str, argv: list[str],
 def compare_attempts(attempt_ids: list[str]) -> dict:
     """Compare recorded inputs, reported usage, and evaluations across attempts."""
     from cubicle import comparison
+
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
     return comparison.compare(get_engine(), home, attempt_ids)
 
 
 async def configure_orchestrator_tools():
     """Keep the normal orchestrator's toolbox focused; judging remains opt-in."""
-    allowed = {"delegate_assignment", "list_worker_models", "list_evaluation_config",
-        "get_orchestrator_session", "get_orchestrator_events", "get_attempt", "get_attempt_events",
-        "cancel_attempt", "recover_attempt", "export_attempt", "run_attempt_check", "compare_attempts"}
+    allowed = {
+        "delegate_assignment",
+        "list_worker_models",
+        "list_evaluation_config",
+        "get_orchestrator_session",
+        "get_orchestrator_events",
+        "get_attempt",
+        "get_attempt_events",
+        "cancel_attempt",
+        "recover_attempt",
+        "export_attempt",
+        "run_attempt_check",
+        "compare_attempts",
+    }
     for tool in await mcp.list_tools():
         if tool.name not in allowed:
             mcp.remove_tool(tool.name)

@@ -10,8 +10,11 @@ import yaml
 
 
 def catalog():
-    path = Path(os.environ.get("CUBICLE_EVALUATION_CONFIG", Path(__file__).with_name(
-        "evaluation_config.yaml")))
+    path = Path(
+        os.environ.get(
+            "CUBICLE_EVALUATION_CONFIG", Path(__file__).with_name("evaluation_config.yaml")
+        )
+    )
     data = yaml.safe_load(path.read_text())
     if not isinstance(data, dict) or not data.get("version"):
         raise ValueError("Evaluation configuration requires a version")
@@ -24,8 +27,11 @@ def prepare(assignment):
     category = config.get("category_aliases", {}).get(category, category)
     if category not in config["categories"]:
         raise ValueError(f"Unknown task category {category!r}; allowed: {config['categories']}")
-    names = config["default_dimensions"] if assignment.grading_dimensions is None else (
-        assignment.grading_dimensions)
+    names = (
+        config["default_dimensions"]
+        if assignment.grading_dimensions is None
+        else (assignment.grading_dimensions)
+    )
     if len(names) != len(set(names)):
         raise ValueError("Grading dimensions must be unique")
     dimensions = {}
@@ -34,20 +40,31 @@ def prepare(assignment):
             raise ValueError(f"Unknown grading dimension: {name}")
         spec = deepcopy(config["dimensions"][name])
         if not spec.get("description") or spec.get("value_type") not in {
-                "boolean", "integer", "number", "string"}:
+            "boolean",
+            "integer",
+            "number",
+            "string",
+        }:
             raise ValueError(f"Invalid grading definition: {name}")
         dimensions[name] = spec
     rubric = {"version": str(config["version"]), "dimensions": dimensions}
-    return replace(assignment, task_name=assignment.task_name or assignment.objective.splitlines()[0][:120],
-                   category=category, grading_dimensions=tuple(names), rubric=rubric)
+    return replace(
+        assignment,
+        task_name=assignment.task_name or assignment.objective.splitlines()[0][:120],
+        category=category,
+        grading_dimensions=tuple(names),
+        rubric=rubric,
+    )
 
 
 def validate_value(spec, value):
     kind = spec["value_type"]
-    valid = {"boolean": isinstance(value, bool),
-             "integer": isinstance(value, int) and not isinstance(value, bool),
-             "number": isinstance(value, (int, float)) and not isinstance(value, bool),
-             "string": isinstance(value, str)}[kind]
+    valid = {
+        "boolean": isinstance(value, bool),
+        "integer": isinstance(value, int) and not isinstance(value, bool),
+        "number": isinstance(value, (int, float)) and not isinstance(value, bool),
+        "string": isinstance(value, str),
+    }[kind]
     if not valid or isinstance(value, float) and not math.isfinite(value):
         raise ValueError(f"Assessment value must have type {kind}")
     if kind in {"integer", "number"}:
