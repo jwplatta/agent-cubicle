@@ -1,7 +1,3 @@
-> Historical design document. The graph workflow is retired; see
-> [the current quickstart](../agent-mlflow-quickstart.md) and
-> the hook-capture documentation for the implemented workflow.
-
 # Karpathy-inspired graph prompt
 
 Transcribed from the supplied image. The image attributes the prompt to @hanakoxbt, inspired by Karpathy's autoresearch; it states that the original wording and workflow adaptation are by @hanakoxbt and are not written or endorsed by Andrej Karpathy. References shown: [1] https://github.com/karpathy/autoresearch and [2] https://agent-layers.vercel.app.

@@ -1,7 +1,3 @@
-> Historical design document. The graph workflow is retired; see
-> [the current quickstart](agent-mlflow-quickstart.md) and
-> the hook-capture documentation for the implemented workflow.
-
 # Agent Hooks Implementation Plan
 
 ## Objective
