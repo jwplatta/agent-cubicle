@@ -1,13 +1,12 @@
 """Initialize Cubicle's local workspace and deploy versioned resources."""
 
 import hashlib
-import json
 from pathlib import Path
 
 import yaml
 
 RESOURCE_DIR = Path(__file__).parent / "resources"
-DIRECTORIES = ("backlog", "context", "logs", "runs", "artifacts", "resources")
+DIRECTORIES = ("logs", "sessions", "attempts", "orchestrators", "artifacts", "resources")
 
 
 def initialize(home: Path) -> Path:
@@ -20,71 +19,54 @@ def initialize(home: Path) -> Path:
         try:
             with config.open("x") as stream:
                 defaults = yaml.safe_load((RESOURCE_DIR.parent / "default_config.yaml").read_text())
-                defaults["supervisor"] = {"backend": "codex"}
+                defaults["orchestrator"] = {"backend": "codex", "model": "gpt-6.1-terra",
+                                            "reasoning_effort": "low"}
                 yaml.safe_dump(defaults, stream, sort_keys=False)
         except FileExistsError:
             pass
 
-    source = RESOURCE_DIR / "supervisor.md"
+    return orchestrator_prompt(home)
+
+
+def orchestrator_prompt(home: Path) -> Path:
+    """Deploy the canonical agents/ prompt, or its bundled installed-wheel copy."""
+    source = RESOURCE_DIR.parent.parent.parent / "agents" / "orchestrator.md"
+    if not source.is_file():
+        source = RESOURCE_DIR / "orchestrator.md"
     content = source.read_bytes()
     digest = hashlib.sha256(content).hexdigest()
-    resource = home / "resources" / "supervisor" / digest / "supervisor.md"
-    resource.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if resource.exists() and resource.read_bytes() != content:
-        raise ValueError(f"Deployed resource differs from its content hash: {resource}")
-    if not resource.exists():
+    target = home / "resources" / "orchestrator" / digest / "orchestrator.md"
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if target.exists():
+        if target.read_bytes() != content:
+            raise ValueError("Deployed orchestrator prompt differs from its content hash")
+    else:
         try:
-            with resource.open("xb") as stream:
+            with target.open("xb") as stream:
                 stream.write(content)
         except FileExistsError:
-            if resource.read_bytes() != content:
-                raise ValueError(f"Deployed resource differs from its content hash: {resource}")
-    manifest = resource.parent / "manifest.json"
-    if not manifest.exists():
+            if target.read_bytes() != content:
+                raise ValueError("Deployed orchestrator prompt differs from its content hash")
+    return target
+
+
+def refresh_hook_helpers(home: Path):
+    """Refresh shared routing helpers without changing native CLI hook registration."""
+    hooks = home / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for name in ("hook_events.py", "session_context.py", "redaction.py", "hook_errors.py",
+                 "codex_hook.py", "claude_hook.py", "agy_hook.py"):
+        content = (RESOURCE_DIR.parent / name).read_bytes()
+        target = hooks / name
+        if target.exists() and target.read_bytes() == content:
+            continue
+        import tempfile
+        import os
+        fd, temporary = tempfile.mkstemp(dir=hooks, prefix="routing-")
         try:
-            with manifest.open("x") as stream:
-                json.dump({"source": "supervisor.md", "sha256": digest}, stream, indent=2)
-                stream.write("\n")
-        except FileExistsError:
-            pass
-    for name in ("cubicle-supervisor", "cubicle-worker"):
-        skill_content = (RESOURCE_DIR / name / "SKILL.md").read_bytes()
-        skill_hash = hashlib.sha256(skill_content).hexdigest()
-        skill = home / "resources" / "skills" / name / skill_hash / "SKILL.md"
-        skill.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if skill.exists() and skill.read_bytes() != skill_content:
-            raise ValueError(f"Deployed skill differs from its content hash: {skill}")
-        if not skill.exists():
-            try:
-                with skill.open("xb") as stream:
-                    stream.write(skill_content)
-            except FileExistsError:
-                if skill.read_bytes() != skill_content:
-                    raise ValueError(f"Deployed skill differs from its content hash: {skill}")
-    return resource
-
-
-def skill_path(home: Path, name: str) -> Path:
-    if name not in {"cubicle-supervisor", "cubicle-worker"}:
-        raise ValueError("Unknown Cubicle skill")
-    content = (RESOURCE_DIR / name / "SKILL.md").read_bytes()
-    digest = hashlib.sha256(content).hexdigest()
-    return home / "resources" / "skills" / name / digest / "SKILL.md"
-
-
-def supervisor_skill_path(home: Path) -> Path:
-    return skill_path(home, "cubicle-supervisor")
-
-
-def supervisor_backend(home: Path) -> str:
-    config = home / "config.yaml"
-    if not config.exists():
-        return "codex"
-    with config.open() as stream:
-        data = yaml.safe_load(stream) or {}
-    if not isinstance(data, dict) or not isinstance(data.get("supervisor", {}), dict):
-        raise ValueError("Invalid supervisor configuration in config.yaml")
-    backend = data.get("supervisor", {}).get("backend", "codex")
-    if not isinstance(backend, str):
-        raise ValueError("Supervisor backend must be a string")
-    return backend
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(content)
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)

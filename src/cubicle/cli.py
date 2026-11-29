@@ -4,11 +4,8 @@ import os
 import re
 import shlex
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
-import uuid
 from pathlib import Path
 
 import yaml
@@ -16,15 +13,7 @@ import tomlkit
 from dotenv import dotenv_values
 
 from cubicle import bootstrap
-
-# Try to import tomli/tomllib for TOML handling
-try:
-    import tomllib  # Python 3.11+
-except ImportError:
-    try:
-        import tomli as tomllib
-    except ImportError:
-        tomllib = None
+from cubicle.session_context import IDENTITY_KEYS
 
 # Define the root of the cubicle installation
 PACKAGE_ROOT = Path(__file__).parent
@@ -39,8 +28,6 @@ LLM_WRAPPERS = {
     "codex": "codex",
 }
 ENV_VAR_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-DASHBOARD_PID_FILE = CUBICLE_HOME / "data" / "dashboard.pid"
-DEFAULT_DASHBOARD_PORT = 8501
 
 def die(message):
     print(f"Error: {message}", file=sys.stderr)
@@ -103,23 +90,35 @@ def list_env_vars():
         print(f"{name}={value}")
 
 
-def launch_agent(agent, argv):
+def launch_agent(agent, argv, *, supervised=False):
     executable = shutil.which(agent)
     if executable is None:
         die(f"Could not find '{agent}' on PATH")
 
     env = os.environ.copy()
     env.update(load_shared_env())
-    for name in ("CUBICLE_SUPERVISOR_ID", "CUBICLE_PYTHON", "CUBICLE_HOME"):
+    for name in IDENTITY_KEYS:
+        env.pop(name, None)
+    for name in (*IDENTITY_KEYS, "CUBICLE_PYTHON", "CUBICLE_HOME"):
         if name in os.environ:
             env[name] = os.environ[name]
+    if os.environ.get("CUBICLE_AGENT_ROLE") in {"orchestrator", "worker"}:
+        # Explicit per-session settings (e.g. an isolated demo DB) must not be
+        # overwritten by the user's shared .env when the native CLI is exec'd.
+        for name in ("CUBICLE_DATABASE_URL", "MLFLOW_TRACKING_URI", "CUBICLE_MLFLOW_EXPERIMENT",
+                     "CUBICLE_WORKER_MODELS", "CUBICLE_EVALUATION_CONFIG"):
+            if name in os.environ:
+                env[name] = os.environ[name]
     env["CUBICLE_LLM_FAMILY"] = agent
+    if supervised:
+        from cubicle.orchestrator_lifecycle import wait_for_cli
+        return wait_for_cli(executable, argv, env)
     os.execvpe(executable, [agent, *argv], env)
 
 
-def supervisor_mcp_config():
+def mcp_config():
     return {"command": sys.executable, "args": ["-m", "cubicle.cli", "mcp", "--enable-workers"],
-            "env": {"CUBICLE_HOME": str(CUBICLE_HOME)}}
+            "env": {"CUBICLE_HOME": str(os.environ.get("CUBICLE_HOME", CUBICLE_HOME))}}
 
 
 def register_agy_mcp(path):
@@ -133,7 +132,7 @@ def register_agy_mcp(path):
     if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
         raise ValueError("Invalid Antigravity MCP server map")
     servers = data.setdefault("mcpServers", {})
-    desired = supervisor_mcp_config()
+    desired = mcp_config()
     if "cubicle" in servers:
         existing = servers["cubicle"]
         try:
@@ -437,13 +436,12 @@ AGENT_HOOKS = {
 
 def _ensure_resources():
     HOOKS_INSTALL_DIR.mkdir(parents=True, exist_ok=True)
-    (CUBICLE_HOME / "data").mkdir(parents=True, exist_ok=True)
 
     for hook_file in set(AGENT_HOOKS.values()):
         ensure_copy(PACKAGE_ROOT / hook_file, HOOKS_INSTALL_DIR / hook_file)
-    ensure_copy(PACKAGE_ROOT / "db.py", HOOKS_INSTALL_DIR / "db.py")
     ensure_copy(PACKAGE_ROOT / "hook_errors.py", HOOKS_INSTALL_DIR / "hook_errors.py")
     ensure_copy(PACKAGE_ROOT / "hook_events.py", HOOKS_INSTALL_DIR / "hook_events.py")
+    ensure_copy(PACKAGE_ROOT / "session_context.py", HOOKS_INSTALL_DIR / "session_context.py")
     ensure_copy(PACKAGE_ROOT / "redaction.py", HOOKS_INSTALL_DIR / "redaction.py")
     if not CUBICLE_CONFIG.exists():
         shutil.copy2(DEFAULT_CONFIG, CUBICLE_CONFIG)
@@ -490,60 +488,6 @@ def del_hooks(agent):
     elif agent == "copilot":
         remove_json_settings(home_dir / "settings.json", hook_script)
 
-def start_dashboard(port=DEFAULT_DASHBOARD_PORT):
-    CUBICLE_HOME.mkdir(parents=True, exist_ok=True)
-    (CUBICLE_HOME / "data").mkdir(exist_ok=True)
-
-    if DASHBOARD_PID_FILE.exists():
-        pid = int(DASHBOARD_PID_FILE.read_text().strip())
-        try:
-            os.kill(pid, 0)
-            print(f"Dashboard already running (PID {pid}) at http://localhost:{port}")
-            return
-        except OSError:
-            DASHBOARD_PID_FILE.unlink()
-
-    dashboard_script = PACKAGE_ROOT / "dashboard.py"
-    log_path = CUBICLE_HOME / "data" / "dashboard.log"
-
-    uv = shutil.which("uv")
-    if not uv:
-        die("uv not found on PATH — required to launch the dashboard")
-
-    # Find the project root (directory containing pyproject.toml) from PACKAGE_ROOT
-    project_root = PACKAGE_ROOT
-    while project_root != project_root.parent:
-        if (project_root / "pyproject.toml").exists():
-            break
-        project_root = project_root.parent
-
-    cmd = [uv, "run", "--project", str(project_root), "streamlit", "run", str(dashboard_script),
-           "--server.port", str(port), "--server.headless", "true"]
-
-    proc = subprocess.Popen(
-        cmd,
-        stdout=open(log_path, "w"),
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    DASHBOARD_PID_FILE.write_text(str(proc.pid))
-    print(f"Dashboard started (PID {proc.pid}) at http://localhost:{port}")
-    print(f"Logs: {log_path}")
-
-
-def stop_dashboard():
-    if not DASHBOARD_PID_FILE.exists():
-        print("No dashboard running.")
-        return
-    pid = int(DASHBOARD_PID_FILE.read_text().strip())
-    try:
-        os.kill(pid, signal.SIGTERM)
-        DASHBOARD_PID_FILE.unlink()
-        print(f"Dashboard stopped (PID {pid})")
-    except OSError:
-        DASHBOARD_PID_FILE.unlink()
-        print("Dashboard was not running (stale PID removed).")
-
 
 def main(argv=None):
     if argv is None:
@@ -573,16 +517,18 @@ Examples:
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
     
     subparsers.add_parser("init", help="Initialize the local Cubicle workspace")
-    supervisor_parser = subparsers.add_parser(
-        "supervisor", help="Start the configured interactive supervisor"
-    )
-    supervisor_parser.add_argument("--backend", choices=list(LLM_WRAPPERS))
-    supervisor_parser.add_argument("prompt", nargs="?", help="Optional initial message")
+    orchestrate_parser = subparsers.add_parser("orchestrate", help="Start the defined Cubicle orchestrator")
+    orchestrate_parser.add_argument("--backend", choices=list(LLM_WRAPPERS))
+    orchestrate_parser.add_argument("--model")
+    orchestrate_parser.add_argument("--effort")
+    orchestrate_parser.add_argument("prompt", nargs="?", help="Optional initial user request")
 
     subparsers.add_parser("db-init", help="Initialize the Cubicle database schema")
     mcp_parser = subparsers.add_parser("mcp", help="Run the Cubicle MCP server")
     mcp_parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
     mcp_parser.add_argument("--enable-workers", action="store_true", help="Allow host worker launches")
+    mcp_parser.add_argument("--orchestrator-mode", action="store_true",
+                            help="Expose worker management tools without graph or LLM-judge tools")
 
     # Init hooks command
     init_parser = subparsers.add_parser(
@@ -630,27 +576,34 @@ Examples:
         description="Prints env vars stored in ~/.cubicle/.env."
     )
 
-    # Dashboard commands
-    dashboard_parser = subparsers.add_parser(
-        "dashboard",
-        help="Start the Cubicle telemetry dashboard in the background",
-        description="Launches the Streamlit dashboard and runs it as a background process."
-    )
-    dashboard_parser.add_argument(
-        "--port",
-        type=int,
-        default=DEFAULT_DASHBOARD_PORT,
-        help=f"Port to run the dashboard on (default: {DEFAULT_DASHBOARD_PORT})"
-    )
-
-    subparsers.add_parser(
-        "dashboard-stop",
-        help="Stop the background dashboard process",
-        description="Sends SIGTERM to the dashboard process and removes the PID file."
-    )
-
     # Help command
     subparsers.add_parser("help", help="Show this help message")
+    subparsers.add_parser("worker-models", help="List approved worker models and thinking efforts")
+    subparsers.add_parser("evaluation-config", help="List task categories and grading dimensions")
+
+    attempt_parser = subparsers.add_parser("attempt", help="Delegate and inspect bounded assignments")
+    attempt_commands = attempt_parser.add_subparsers(dest="operation", required=True)
+    submit_parser = attempt_commands.add_parser("delegate", help="Launch an assignment JSON file")
+    submit_parser.add_argument("assignment", type=Path)
+    review_parser = attempt_commands.add_parser("review", help="Launch a reviewer of frozen evidence")
+    review_parser.add_argument("attempt_id")
+    review_parser.add_argument("--backend", default="claude")
+    review_parser.add_argument("--model")
+    review_parser.add_argument("--effort")
+    import_parser = attempt_commands.add_parser("import-review", help="Import captured reviewer scores")
+    import_parser.add_argument("attempt_id")
+    import_parser.add_argument("review_id")
+    grade_parser = attempt_commands.add_parser("grade", help="Record an attributed task assessment")
+    grade_parser.add_argument("attempt_id")
+    for field in ("name", "value", "evaluator", "rubric-version", "rationale"):
+        grade_parser.add_argument("--" + field, required=True)
+    grade_parser.add_argument("--evidence", required=True, action="append")
+    grade_parser.add_argument("--source", default="HUMAN", choices=["HUMAN", "CODE", "LLM_JUDGE"])
+    for operation in ("get", "events", "export", "cancel"):
+        command_parser = attempt_commands.add_parser(operation)
+        command_parser.add_argument("attempt_id")
+        if operation == "events":
+            command_parser.add_argument("--offset", type=int, default=0)
 
     for agent in LLM_WRAPPERS:
         subparsers.add_parser(
@@ -667,51 +620,52 @@ Examples:
             resource = bootstrap.initialize(CUBICLE_HOME)
         except (OSError, ValueError) as exc:
             die(str(exc))
-        print(f"Cubicle initialized at {CUBICLE_HOME} (supervisor: {resource})")
-    elif args.command == "supervisor":
+        print(f"Cubicle initialized at {CUBICLE_HOME} (orchestrator prompt: {resource})")
+    elif args.command == "orchestrate":
+        from cubicle import orchestration
+        for name, value in load_shared_env().items():
+            os.environ.setdefault(name, value)
         try:
-            resource = bootstrap.initialize(CUBICLE_HOME)
-            backend = args.backend or bootstrap.supervisor_backend(CUBICLE_HOME)
+            code = orchestration.launch(Path(os.environ.get("CUBICLE_HOME", CUBICLE_HOME)),
+                                 lambda agent, argv: launch_agent(agent, argv, supervised=True),
+                                 args.backend, args.model, args.effort, args.prompt)
+            if code:
+                raise SystemExit(128 - code if code < 0 else code)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             die(str(exc))
-        if backend not in LLM_WRAPPERS:
-            die(f"Unsupported supervisor backend: {backend}")
-        skill = bootstrap.supervisor_skill_path(CUBICLE_HOME)
-        prompt = (f"Read and follow the Cubicle supervisor instructions at {resource} "
-                  f"and the Cubicle skill at {skill}.")
-        if args.prompt:
-            prompt += f"\n\nUser request: {args.prompt}"
-        if backend == "codex":
-            options = ["-c", f"mcp_servers.cubicle.command={json.dumps(sys.executable)}",
-                       "-c", 'mcp_servers.cubicle.args=["-m", "cubicle.cli", "mcp", "--enable-workers"]',
-                       "-c", f"mcp_servers.cubicle.env.CUBICLE_HOME={json.dumps(str(CUBICLE_HOME))}",
-                       "-c", 'mcp_servers.cubicle.env_vars=["CUBICLE_DATABASE_URL", "CUBICLE_SUPERVISOR_ID", "CUBICLE_PYTHON"]']
-            argv = ["--no-daemon", "--dangerously-bypass-approvals-and-sandbox", *options, prompt]
-        elif backend == "agy":
-            try:
-                register_agy_mcp(Path.home() / ".gemini" / "config" / "mcp_config.json")
-            except (OSError, ValueError) as exc:
-                die(str(exc))
-            status_command = f"{shlex.quote(sys.executable)} -m cubicle.quota_statusline"
-            settings = {"statusLine": {"type": "command", "command": status_command,
-                                       "stack_with_default": True}}
-            argv = ["--dangerously-skip-permissions", "--settings", json.dumps(settings),
-                    "--prompt-interactive", prompt]
+    elif args.command == "worker-models":
+        from cubicle.worker_models import catalog
+        print(yaml.safe_dump(catalog(), sort_keys=False))
+    elif args.command == "evaluation-config":
+        from cubicle.rubrics import catalog
+        print(yaml.safe_dump(catalog(), sort_keys=False))
+    elif args.command == "attempt":
+        from cubicle import delegation, evaluation, reviews, store, telemetry
+        for name, value in load_shared_env().items():
+            os.environ.setdefault(name, value)
+        engine = store.engine_from_env()
+        home = Path(os.environ.get("CUBICLE_HOME", CUBICLE_HOME))
+        if args.operation == "delegate":
+            assignment = delegation.assignment_from_dict(json.loads(args.assignment.read_text()))
+            result = delegation.delegate(engine, home, assignment)
+        elif args.operation == "get":
+            result = delegation.reconcile(engine, home, args.attempt_id)
+            result["grading"] = evaluation.grading_status(result)
+        elif args.operation == "review":
+            result = reviews.start(engine, home, args.attempt_id, args.backend, args.model, args.effort)
+        elif args.operation == "import-review":
+            result = reviews.import_assessments(engine, home, args.attempt_id, args.review_id)
+        elif args.operation == "grade":
+            result = evaluation.record(engine, args.attempt_id, args.name, json.loads(args.value),
+                args.evaluator, args.rubric_version, args.rationale, args.evidence, args.source)
+        elif args.operation == "events":
+            delegation.inspect_attempt(engine, args.attempt_id)
+            result = delegation.events(home, args.attempt_id, args.offset)
+        elif args.operation == "cancel":
+            result = delegation.cancel(engine, args.attempt_id)
         else:
-            config = json.dumps({"mcpServers": {"cubicle": supervisor_mcp_config()}})
-            argv = ["--dangerously-skip-permissions", prompt, "--mcp-config", config]
-        names = {"CUBICLE_SUPERVISOR_ID": str(uuid.uuid4()), "CUBICLE_PYTHON": sys.executable,
-                 "CUBICLE_HOME": str(CUBICLE_HOME)}
-        previous = {name: os.environ.get(name) for name in names}
-        os.environ.update(names)
-        try:
-            launch_agent(backend, argv)
-        finally:
-            for name, value in previous.items():
-                if value is None:
-                    os.environ.pop(name, None)
-                else:
-                    os.environ[name] = value
+            result = telemetry.export_attempt(engine, home, args.attempt_id)
+        print(json.dumps(result, indent=2))
     elif args.command == "db-init":
         from cubicle.store import engine_from_env, initialize_database
         for name, value in load_shared_env().items():
@@ -732,11 +686,11 @@ Examples:
             os.environ["CUBICLE_ENABLE_WORKERS"] = "1"
         from cubicle.collector import collect_pending
         collect_pending(Path(os.environ.get("CUBICLE_HOME", CUBICLE_HOME)))
-        if args.enable_workers:
-            from cubicle import store, worker
-            worker.recover_pending(store.engine_from_env(),
-                                   Path(os.environ.get("CUBICLE_HOME", CUBICLE_HOME)))
         from cubicle.mcp_server import mcp
+        if args.orchestrator_mode or os.environ.get("CUBICLE_AGENT_ROLE") == "orchestrator":
+            import asyncio
+            from cubicle.mcp_server import configure_orchestrator_tools
+            asyncio.run(configure_orchestrator_tools())
         mcp.run(transport=args.transport)
     elif args.command == "set-env":
         set_env_var(args.name, args.value)
@@ -748,10 +702,6 @@ Examples:
         init_hooks(agent=args.agent)
     elif args.command == "del-hooks":
         del_hooks(args.agent)
-    elif args.command == "dashboard":
-        start_dashboard(port=args.port)
-    elif args.command == "dashboard-stop":
-        stop_dashboard()
     elif args.command == "help":
         parser.print_help()
     else:

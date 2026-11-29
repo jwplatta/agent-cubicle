@@ -2,7 +2,7 @@ import json
 import os
 import sys
 
-from cubicle import redaction, worker
+from cubicle import redaction, execution
 
 
 def test_redacts_known_secret_and_sensitive_fields(monkeypatch):
@@ -18,7 +18,7 @@ def test_worker_output_is_redacted_before_spooling(monkeypatch, tmp_path):
     script = ('import sys,json; print(json.dumps({"type":"result",'
               '"message":"synthetic-key-987654"}), flush=True); '
               'print("synthetic-key-987654",file=sys.stderr,flush=True)')
-    assert worker.run_redacted([sys.executable, "-c", script], tmp_path, tmp_path,
+    assert execution.run_redacted([sys.executable, "-c", script], tmp_path, tmp_path,
                                dict(os.environ)) == 0
     out = (tmp_path / "stdout.jsonl").read_text()
     err = (tmp_path / "stderr.log").read_text()
@@ -30,6 +30,6 @@ def test_worker_output_is_redacted_before_spooling(monkeypatch, tmp_path):
 def test_multiline_private_key_is_not_written_to_stderr(tmp_path):
     script = ('import sys; print("-----BEGIN PRIVATE KEY-----\\nsynthetic-private-material\\n"'
               '"-----END PRIVATE KEY-----", file=sys.stderr)')
-    assert worker.run_redacted([sys.executable, "-c", script], tmp_path, tmp_path,
+    assert execution.run_redacted([sys.executable, "-c", script], tmp_path, tmp_path,
                                dict(os.environ)) == 0
     assert "synthetic-private-material" not in (tmp_path / "stderr.log").read_text()
