@@ -1,3 +1,7 @@
+> Historical design document. The graph workflow is retired; see
+> [the current quickstart](../agent-mlflow-quickstart.md) and
+> the hook-capture documentation for the implemented workflow.
+
 # Cubicle supervisor: initial design
 
 Status: design with an experimental implementation in progress. The first milestone is not complete. Cubicle is an independent harness for working across projects, including quant-infra. Details and candidate schema: [execution draft](execution-events-and-storage.md). CLI research and tests: [CLI worker research](../notes/cli-worker-research.md).
