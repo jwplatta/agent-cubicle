@@ -21,8 +21,8 @@ installations/caches were not modified.
 ## Preserved or consolidated
 
 - Optional LLM judge CLI/MCP APIs, human grading, and automatic measurements.
-- Ollama/OpenRouter dependencies, requests (used by the artifact repair script),
-  account quota checks, hook redaction, native hooks, and all current lifecycle/export
+- Ollama/OpenRouter dependencies, account quota checks, hook redaction, native hooks,
+  and all current lifecycle/export
   modules.
 - Shared subprocess helpers were extracted from old `worker.py` into `execution.py`
   before removing the graph dispatcher.
