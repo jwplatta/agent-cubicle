@@ -67,6 +67,6 @@ cover/
 uv.lock
 
 # agents
-.gemini
-.codex
-.claude
+.gemini/skills
+.codex/skills
+.claude/skills
