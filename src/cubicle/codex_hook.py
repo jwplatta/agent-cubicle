@@ -7,7 +7,6 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
-from db import insert_telemetry
 
 
 def _load_event_mapping():
@@ -31,19 +30,8 @@ def main():
             native_event, native_event.lower() if native_event else "unknown"
         )
 
-        from hook_events import spool_if_managed
-
-        if spool_if_managed(normalized_event, payload):
-            print(json.dumps({}))
-            return
-
-        insert_telemetry(
-            session_id=payload.get("session_id"),
-            event_type=normalized_event,
-            model=payload.get("model"),
-            raw_payload=payload,
-        )
-
+        from hook_events import capture
+        capture(normalized_event, payload, "codex")
         print(json.dumps({}))
 
     except Exception as exc:

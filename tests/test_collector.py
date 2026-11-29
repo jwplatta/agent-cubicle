@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from cubicle import collector, store
+from cubicle import collector, store, legacy_schema
 
 
 def test_supervisor_hook_collection_is_idempotent(monkeypatch, tmp_path):
@@ -22,9 +22,9 @@ def test_supervisor_hook_collection_is_idempotent(monkeypatch, tmp_path):
     collector.collect(path)
     collector.collect(path)
     with Session(engine) as db:
-        rows = list(db.scalars(select(store.SupervisorEvent)))
+        rows = list(db.scalars(select(store.HookEvent)))
         assert len(rows) == 1
-        assert rows[0].supervisor_id == supervisor_id
+        assert rows[0].owner_id == supervisor_id
         assert rows[0].payload["message"] == "[REDACTED]"
 
 
@@ -34,13 +34,20 @@ def test_worker_hook_collection_and_replay_are_idempotent(monkeypatch, tmp_path)
     monkeypatch.setenv("CUBICLE_DATABASE_URL", url)
     engine = create_engine(url)
     store.initialize_database(engine)
-    task = store.create_task(engine, "Test", "Test collection", "test", "other", ["done"])
-    node = store.add_node(engine, task["id"], "Node", "Check", [], [], ["result"], ["check"])
+    legacy_schema.LegacyBase.metadata.create_all(engine)
     with Session(engine) as db, db.begin():
-        session = store.WorkerSession(task_id=task["id"], backend="codex")
+        task = legacy_schema.Task(title="Test", objective="Test collection", project="test", kind="other")
+        db.add(task)
+        db.flush()
+        node = legacy_schema.Node(task_id=task.id, title="Node", objective="Check")
+        db.add(node)
+        db.flush()
+        task_id, node_id = task.id, node.id
+    with Session(engine) as db, db.begin():
+        session = legacy_schema.WorkerSession(task_id=task_id, backend="codex")
         db.add(session)
         db.flush()
-        run = store.Run(node_id=node["id"], worker_session_id=session.id, status="running")
+        run = legacy_schema.Run(node_id=node_id, worker_session_id=session.id, status="running")
         db.add(run)
         db.flush()
         run_id = run.id
@@ -52,6 +59,6 @@ def test_worker_hook_collection_and_replay_are_idempotent(monkeypatch, tmp_path)
     collector.collect(path)
     assert collector.collect_pending(tmp_path) == 0
     with Session(engine) as db:
-        rows = list(db.scalars(select(store.Event)))
+        rows = list(db.scalars(select(store.HookEvent)))
         assert len(rows) == 1
-        assert rows[0].run_id == run_id
+        assert rows[0].owner_id == run_id
