@@ -1,0 +1,40 @@
+version: v1
+categories:
+  - implementation
+  - debugging
+  - refactoring
+  - research
+  - review
+  - documentation
+  - other
+category_aliases:
+  bugfix: debugging
+  refactor: refactoring
+  docs: documentation
+  code_review: review
+default_dimensions: [goal_met, completeness, scope_adherence, intervention]
+dimensions:
+  goal_met:
+    description: Did this result accomplish the stated goal, judged against the task's completion criteria?
+    value_type: string
+    choices: ["yes", partially, "no"]
+    sources: [HUMAN]
+  correctness:
+    description: The result satisfies the assignment's requirements, with claims supported by source or check evidence.
+    value_type: boolean
+  completeness:
+    description: The required outputs and checks were delivered, or any omissions were explicitly identified as blockers.
+    value_type: boolean
+    sources: [HUMAN]
+  scope_adherence:
+    description: The work stayed within the assignment and avoided unrelated modifications.
+    value_type: boolean
+    sources: [HUMAN]
+  intervention:
+    description: How much correction, clarification, or manual repair did the user need to provide?
+    value_type: string
+    choices: [none, minor, major]
+    sources: [HUMAN]
+  is_concise:
+    description: The final response provides the necessary result and evidence without unnecessary repetition or detail.
+    value_type: boolean

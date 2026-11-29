@@ -1,16 +1,16 @@
-"""Local MCP interface for Cubicle task graphs."""
+"""Local MCP interface for bounded worker assignments and evaluation."""
 
 import os
-from pathlib import Path
-
-import yaml
-
 from mcp.server.fastmcp import FastMCP
 
-from cubicle import backlog, lifecycle, store, usage, worker, workspaces
+from cubicle import delegation, evaluation, store
+from cubicle.agents import AgentConfig, Assignment
 
-mcp = FastMCP("Cubicle", host=os.environ.get("CUBICLE_MCP_HOST", "127.0.0.1"),
-              port=int(os.environ.get("CUBICLE_MCP_PORT", "8765")))
+mcp = FastMCP(
+    "Cubicle",
+    host=os.environ.get("CUBICLE_MCP_HOST", "127.0.0.1"),
+    port=int(os.environ.get("CUBICLE_MCP_PORT", "8765")),
+)
 _engine = None
 
 
@@ -22,223 +22,242 @@ def get_engine():
 
 
 @mcp.tool()
-def create_backlog_item(title: str, description: str, project: str,
-                        kind: str = "feature", tags: list[str] | None = None) -> dict:
-    """Create a shared Markdown backlog item with a stable ID."""
-    return backlog.create(title, description, project, kind, tags)
+def delegate_assignment(
+    objective: str,
+    workspace: str,
+    context: list[str],
+    outputs: list[str],
+    completion_criteria: list[str],
+    orchestrator_session: str,
+    backend: str,
+    model: str | None = None,
+    max_turns: int | None = None,
+    session_id: str | None = None,
+    comparison_case: str | None = None,
+    previous_attempt: str | None = None,
+    max_seconds: int = 600,
+    reasoning_effort: str | None = None,
+    task_name: str | None = None,
+    category: str = "other",
+    grading_dimensions: list[str] | None = None,
+    artifact_files: list[str] | None = None,
+) -> dict:
+    """Launch one bounded worker assignment without creating a task graph.
 
-
-@mcp.tool()
-def list_backlog_items() -> list[dict]:
-    """List shared Markdown backlog items."""
-    return backlog.list_items()
-
-
-@mcp.tool()
-def update_backlog_item(item_id: str, status: str | None = None,
-                        priority: str | None = None, body: str | None = None) -> dict:
-    """Update a backlog item without changing its ID; completion is handled separately."""
-    return backlog.update(item_id, status, priority, body)
-
-
-@mcp.tool()
-def create_task(title: str, objective: str, project: str, kind: str,
-                acceptance: list[str], backlog_ref: str | None = None) -> dict:
-    """Create a draft task; kind is coding or other."""
-    if backlog_ref and not any(item.get("id") == backlog_ref for item in backlog.list_items()):
-        raise ValueError("Backlog item not found")
-    return store.create_task(get_engine(), title, objective, project, kind, acceptance, backlog_ref)
-
-
-@mcp.tool()
-def list_tasks() -> list[dict]:
-    """List Cubicle tasks and their statuses."""
-    return store.list_tasks(get_engine())
-
-
-@mcp.tool()
-def mark_task_ready(task_id: str) -> dict:
-    """Mark a sufficiently specified draft task ready; does not start work."""
-    result = store.mark_task_ready(get_engine(), task_id)
-    if result.get("backlog_ref"):
-        try:
-            backlog.update(result["backlog_ref"], status="ready")
-        except (OSError, ValueError) as exc:
-            result["backlog_sync_error"] = str(exc)
-    return result
-
-
-@mcp.tool()
-def mark_task_awaiting_review(task_id: str) -> dict:
-    """Mark an active task ready for human review after all nodes are accepted."""
-    result = store.mark_task_awaiting_review(get_engine(), task_id)
-    if result.get("backlog_ref"):
-        try:
-            backlog.update(result["backlog_ref"], status="awaiting-review")
-        except (OSError, ValueError) as exc:
-            result["backlog_sync_error"] = str(exc)
-    return result
-
-
-@mcp.tool()
-def complete_noncoding_task(task_id: str, user_confirmation: str) -> dict:
-    """Complete a non-coding task only after the user explicitly confirms it."""
-    return lifecycle.complete_other(get_engine(), task_id, user_confirmation)
-
-
-@mcp.tool()
-def cleanup_merged_branch(task_id: str, repo_path: str, pr_number: int) -> dict:
-    """Safely delete the local branch of a verified merged PR linked to this task."""
-    if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
-        raise ValueError("Host repository access is disabled for this MCP server")
-    return lifecycle.cleanup_merged_branch(get_engine(), task_id, repo_path, pr_number)
-
-
-@mcp.tool()
-def complete_coding_task(task_id: str, repo_path: str, pr_number: int) -> dict:
-    """Complete only after checking the PR is merged and its local branch is absent."""
-    if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
-        raise ValueError("Host repository access is disabled for this MCP server")
-    return lifecycle.complete_coding(get_engine(), task_id, repo_path, pr_number)
-
-
-@mcp.tool()
-def sync_task_backlog(task_id: str) -> dict:
-    """Repair the linked backlog status from an existing task status."""
-    task = next((t for t in store.list_tasks(get_engine()) if t["id"] == task_id), None)
-    if not task or not task.get("backlog_ref"):
-        raise ValueError("Task or linked backlog item not found")
-    mapping = {"draft": "not-started", "ready": "ready", "active": "in-progress",
-               "awaiting_review": "awaiting-review", "blocked": "blocked", "completed": "complete"}
-    status = mapping.get(task["status"])
-    if not status:
-        raise ValueError("Task status cannot be synchronized")
-    return backlog.update(task["backlog_ref"], status=status, allow_complete=status == "complete")
-
-
-@mcp.tool()
-def add_node(task_id: str, title: str, objective: str, inputs: list[str],
-             scope: list[str], outputs: list[str], checks: list[str]) -> dict:
-    """Define a bounded node for a task."""
-    return store.add_node(get_engine(), task_id, title, objective, inputs, scope, outputs, checks)
-
-
-@mcp.tool()
-def add_dependency(from_id: str, to_id: str) -> dict:
-    """Add a dependency between nodes in the same task, rejecting cycles."""
-    return store.add_edge(get_engine(), from_id, to_id)
-
-
-@mcp.tool()
-def show_graph(task_id: str) -> dict:
-    """Show a task's nodes and dependency edges."""
-    return store.graph(get_engine(), task_id)
-
-
-@mcp.tool()
-def show_graph_version(task_id: str, version: int) -> dict:
-    """Inspect a saved version of the task graph."""
-    return store.graph_version(get_engine(), task_id, version)
-
-
-@mcp.tool()
-def revise_node(node_id: str, reason: str) -> dict:
-    """Reopen a node and invalidate dependent nodes after review feedback."""
-    result = store.revise_node(get_engine(), node_id, reason)
-    if result.get("backlog_ref"):
-        try:
-            backlog.update(result["backlog_ref"], status="in-progress")
-        except (OSError, ValueError) as exc:
-            result["backlog_sync_error"] = str(exc)
-    return result
-
-
-@mcp.tool()
-def create_task_worktree(task_id: str, repo_path: str, branch: str) -> dict:
-    """Create an isolated task-owned worktree and new branch for coding work."""
-    if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
-        raise ValueError("Host repository access is disabled for this MCP server")
-    home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
-    return workspaces.create(get_engine(), home, task_id, repo_path, branch)
-
-
-@mcp.tool()
-def create_worker_session(task_id: str, backend: str) -> dict:
-    """Create a reusable worker session for a task."""
-    return worker.create_session(get_engine(), task_id, backend)
-
-
-@mcp.tool()
-def start_node(node_id: str, worker_session_id: str, cwd: str,
-               model: str | None = None, max_turns: int | None = None) -> dict:
-    """Start a host worker; optionally select its model and Claude turn limit."""
+    Context entries are supplied contents, not automatically loaded file paths.
+    Leave session_id unset for fresh baseline comparisons.
+    """
     if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
         raise ValueError("Host worker execution is disabled for this MCP server")
+    assignment = Assignment(
+        objective,
+        workspace,
+        tuple(context),
+        tuple(outputs),
+        tuple(completion_criteria),
+        orchestrator_session,
+        AgentConfig(backend, model, max_turns, session_id, max_seconds, reasoning_effort),
+        comparison_case,
+        previous_attempt,
+        task_name=task_name,
+        category=category,
+        grading_dimensions=(tuple(grading_dimensions) if grading_dimensions is not None else None),
+        artifact_files=tuple(artifact_files or ()),
+    )
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
-    return worker.start(get_engine(), home, node_id, worker_session_id, cwd, model, max_turns)
+    return delegation.delegate(get_engine(), home, assignment)
 
 
 @mcp.tool()
-def reconcile_run(run_id: str) -> dict:
-    """Recover terminal output or conservatively inspect an incomplete run."""
+def list_worker_models() -> dict:
+    """List approved worker models, aliases, supported efforts, and explicit defaults."""
+    from cubicle.worker_models import catalog
+
+    return catalog()
+
+
+@mcp.tool()
+def list_evaluation_config() -> dict:
+    """List normalized task categories, available dimensions, and default grading selections."""
+    from cubicle.rubrics import catalog
+
+    return catalog()
+
+
+@mcp.tool()
+def get_orchestrator_session(session_id: str | None = None) -> dict:
+    """Inspect this orchestrator's saved prompt/configuration and linked worker attempts."""
+    from cubicle.orchestration import inspect_session
+
+    identity = session_id or os.environ.get("CUBICLE_ORCHESTRATOR_ID")
+    if not identity:
+        raise ValueError("No orchestrator session ID supplied")
+    return inspect_session(get_engine(), identity)
+
+
+@mcp.tool()
+def get_orchestrator_events(session_id: str | None = None, limit: int = 50) -> list[dict]:
+    """Read available orchestrator hooks; worker-owned hooks are not included."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    identity = session_id or os.environ.get("CUBICLE_ORCHESTRATOR_ID")
+    if not identity or not 1 <= limit <= 100:
+        raise ValueError("Supply a session ID and limit between 1 and 100")
+    with Session(get_engine()) as db:
+        rows = list(
+            db.scalars(
+                select(store.HookEvent)
+                .where(
+                    store.HookEvent.owner_id == identity,
+                    store.HookEvent.owner_role == "orchestrator",
+                )
+                .order_by(store.HookEvent.created_at.desc())
+                .limit(limit)
+            )
+        )
+        return [
+            {
+                "id": row.id,
+                "type": row.event_type,
+                "payload": row.payload,
+                "recorded_at": row.created_at.isoformat(),
+            }
+            for row in reversed(rows)
+        ]
+
+
+@mcp.tool()
+def get_attempt(attempt_id: str) -> dict:
+    """Inspect a bounded assignment's status, result, and supplied context."""
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
-    return worker.recover(get_engine(), home, run_id)
-
-
-@mcp.tool()
-def resolve_unknown_run(run_id: str, evidence: str) -> dict:
-    """Record evidence a missing worker stopped and its side effects were reviewed."""
-    if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
-        raise ValueError("Host worker access is disabled for this MCP server")
-    return worker.resolve_unknown(get_engine(), run_id, evidence)
-
-
-@mcp.tool()
-def get_run(run_id: str) -> dict:
-    """Get a worker run's status and result metadata."""
-    result = worker.get_run(get_engine(), run_id)
-    config = Path(os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))) / "config.yaml"
-    data = yaml.safe_load(config.read_text()) if config.exists() else {}
-    limits = (data or {}).get("limits", {})
-    threshold = limits.get("max_run_seconds", 600)
-    if threshold is not None and (isinstance(threshold, bool) or
-                                  not isinstance(threshold, (int, float)) or threshold <= 0):
-        raise ValueError("limits.max_run_seconds must be a positive number or null")
-    result["elapsed_review_threshold_seconds"] = threshold
-    result["elapsed_review_due"] = bool(threshold and result["elapsed_seconds"] is not None
-                                        and result["elapsed_seconds"] >= threshold)
-    result["usage_review_due"] = False
-    if result["status"] in {"starting", "running", "cancel_requested"}:
-        try:
-            if result["backend"] == "codex":
-                result["usage"] = usage.check_codex(config.parent)
-            elif result["backend"] == "agy":
-                usage.check_agy(config.parent)
-        except ValueError as exc:
-            result["usage_review_due"] = True
-            result["usage_review_reason"] = str(exc)
+    result = delegation.reconcile(get_engine(), home, attempt_id)
+    result["grading"] = evaluation.grading_status(result)
     return result
 
 
 @mcp.tool()
-def cancel_run(run_id: str) -> dict:
-    """Request cancellation of a verified local worker process group."""
+def start_attempt_review(
+    attempt_id: str,
+    backend: str,
+    model: str | None = None,
+    reasoning_effort: str | None = None,
+    max_seconds: int = 600,
+) -> dict:
+    """Launch an optional CLI reviewer against frozen artifacts and the saved task rubric."""
     if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
         raise ValueError("Host worker execution is disabled for this MCP server")
-    return worker.cancel(get_engine(), run_id)
+    from cubicle import reviews
 
-
-@mcp.tool()
-def get_run_events(run_id: str, offset: int = 0, limit: int = 50) -> dict:
-    """Read complete streamed output records for a run, including while it is active."""
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
-    return worker.read_events(get_engine(), home, run_id, offset, limit)
+    return reviews.start(
+        get_engine(), home, attempt_id, backend, model, reasoning_effort, max_seconds
+    )
 
 
 @mcp.tool()
-def accept_node(run_id: str, evidence: list[str]) -> dict:
-    """Accept a successful node after inspecting its check evidence."""
-    return worker.accept_node(get_engine(), run_id, evidence)
+def import_attempt_review(attempt_id: str, review_attempt_id: str) -> dict:
+    """Validate captured reviewer scores and attach them to the target without rerunning workers."""
+    from cubicle import reviews
+
+    home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
+    return reviews.import_assessments(get_engine(), home, attempt_id, review_attempt_id)
+
+
+@mcp.tool()
+def get_attempt_events(attempt_id: str, offset: int = 0, limit: int = 50) -> dict:
+    """Read normalized observable events, including while a worker is running."""
+    delegation.inspect_attempt(get_engine(), attempt_id)
+    home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
+    return delegation.events(home, attempt_id, offset, limit)
+
+
+@mcp.tool()
+def cancel_attempt(attempt_id: str) -> dict:
+    """Request cancellation of an identified worker manager process group."""
+    if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
+        raise ValueError("Host worker execution is disabled for this MCP server")
+    return delegation.cancel(get_engine(), attempt_id)
+
+
+@mcp.tool()
+def recover_attempt(attempt_id: str) -> dict:
+    """Recover a terminal assignment or conservatively inspect a missing manager."""
+    home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
+    return delegation.recover(get_engine(), home, attempt_id)
+
+
+@mcp.tool()
+def export_attempt(attempt_id: str) -> dict:
+    """Export or retry completed telemetry without rerunning the worker."""
+    from cubicle import telemetry
+
+    home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
+    return telemetry.export_attempt(get_engine(), home, attempt_id)
+
+
+@mcp.tool()
+def record_attempt_evaluation(
+    attempt_id: str,
+    name: str,
+    value: bool | str | float,
+    evaluator: str,
+    rubric_version: str,
+    rationale: str,
+    evidence: list[str],
+    source_type: str = "HUMAN",
+) -> dict:
+    """Record an attributed assessment; use HUMAN only for actual human feedback."""
+    return evaluation.record(
+        get_engine(),
+        attempt_id,
+        name,
+        value,
+        evaluator,
+        rubric_version,
+        rationale,
+        evidence,
+        source_type,
+    )
+
+
+@mcp.tool()
+def run_attempt_check(attempt_id: str, name: str, argv: list[str], rubric_version: str) -> dict:
+    """Run a task-specific executable check and record its evidence and verdict."""
+    if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
+        raise ValueError("Host execution is disabled for this MCP server")
+    home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
+    return evaluation.check(get_engine(), home, attempt_id, name, argv, rubric_version)
+
+
+@mcp.tool()
+def compare_attempts(attempt_ids: list[str]) -> dict:
+    """Compare recorded inputs, reported usage, and evaluations across attempts."""
+    from cubicle import comparison
+
+    home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
+    return comparison.compare(get_engine(), home, attempt_ids)
+
+
+async def configure_orchestrator_tools():
+    """Keep the normal orchestrator's toolbox focused; judging remains opt-in."""
+    allowed = {
+        "delegate_assignment",
+        "list_worker_models",
+        "list_evaluation_config",
+        "get_orchestrator_session",
+        "get_orchestrator_events",
+        "get_attempt",
+        "get_attempt_events",
+        "cancel_attempt",
+        "recover_attempt",
+        "export_attempt",
+        "run_attempt_check",
+        "compare_attempts",
+    }
+    for tool in await mcp.list_tools():
+        if tool.name not in allowed:
+            mcp.remove_tool(tool.name)
 
 
 def main():

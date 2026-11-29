@@ -7,7 +7,9 @@ from pathlib import Path
 
 
 def report(error):
-    message = f"{datetime.now(timezone.utc).isoformat()} telemetry hook failed: {type(error).__name__}"
+    message = (
+        f"{datetime.now(timezone.utc).isoformat()} telemetry hook failed: {type(error).__name__}"
+    )
     try:
         path = Path(os.environ.get("CUBICLE_HOME", Path.home() / ".cubicle")) / "logs" / "hooks.log"
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

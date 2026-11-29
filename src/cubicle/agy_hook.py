@@ -34,9 +34,7 @@ def _normalize_event(native_event, event_mapping):
     native_event = legacy_event_aliases.get(native_event, native_event)
     if native_event == "SessionStart" and native_event not in event_mapping:
         return "session_start"
-    return event_mapping.get(
-        native_event, native_event.lower() if native_event else "unknown"
-    )
+    return event_mapping.get(native_event, native_event.lower() if native_event else "unknown")
 
 
 def main():
@@ -47,7 +45,6 @@ def main():
             return
 
         sys.path.insert(0, str(Path(__file__).parent))
-        from db import insert_telemetry
 
         payload = json.loads(input_data)
 
@@ -57,17 +54,9 @@ def main():
         event_mapping = _load_event_mapping()
         normalized_event = _normalize_event(native_event, event_mapping)
 
-        from hook_events import spool_if_managed
+        from hook_events import capture
 
-        if spool_if_managed(normalized_event, payload):
-            return
-
-        insert_telemetry(
-            session_id=payload.get("conversationId") or payload.get("session_id"),
-            event_type=normalized_event,
-            model=payload.get("modelName") or payload.get("model"),
-            raw_payload=payload,
-        )
+        capture(normalized_event, payload, "agy")
 
     except Exception as exc:
         sys.path.insert(0, str(Path(__file__).parent))

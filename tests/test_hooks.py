@@ -1,252 +1,177 @@
+"""Native response contracts and one capture pipeline for all CLI launches."""
+
 import json
-import sqlite3
-import subprocess
+import os
 from pathlib import Path
+import subprocess
+import sys
+import uuid
 
+import pytest
 import yaml
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 
-SRC_DIR = Path(__file__).resolve().parents[1] / "src" / "cubicle"
-CLAUDE_HOOK_PATH = SRC_DIR / "claude_hook.py"
-CODEX_HOOK_PATH = SRC_DIR / "codex_hook.py"
-AGY_HOOK_PATH = SRC_DIR / "agy_hook.py"
+from cubicle import collector, store
 
-
-def write_config(home_dir):
-    config_dir = home_dir / ".cubicle"
-    config_dir.mkdir(parents=True, exist_ok=True)
-    source_config = SRC_DIR / "default_config.yaml"
-    with open(source_config) as f:
-        config = yaml.safe_load(f)
-    with open(config_dir / "config.yaml", "w") as f:
-        yaml.safe_dump(config, f)
+SRC_DIR = Path(__file__).resolve().parents[1] / "src/cubicle"
 
 
-def db_path_for_home(home_dir):
-    return home_dir / ".cubicle" / "data" / "telemetry.db"
+@pytest.fixture
+def capture_home(tmp_path, monkeypatch):
+    home = tmp_path / ".cubicle"
+    home.mkdir()
+    (home / "config.yaml").write_text((SRC_DIR / "default_config.yaml").read_text())
+    url = f"sqlite:///{tmp_path / 'capture.db'}"
+    monkeypatch.setenv("CUBICLE_HOME", str(home))
+    monkeypatch.setenv("CUBICLE_DATABASE_URL", url)
+    # Source subprocesses need no installed copy of hooks.
+    for name in (
+        "CUBICLE_AGENT_ROLE",
+        "CUBICLE_ATTEMPT_ID",
+        "CUBICLE_ORCHESTRATOR_ID",
+        "CUBICLE_SUPERVISOR_ID",
+        "CUBICLE_RUN_ID",
+        "CUBICLE_PARENT_ORCHESTRATOR_ID",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    engine = create_engine(url)
+    store.initialize_database(engine)
+    return home, engine
 
 
-def run_hook(hook_path, payload, home_dir, env=None, args=None):
-    base_env = {k: v for k, v in subprocess.os.environ.items()}
-    base_env["HOME"] = str(home_dir)
-    process = subprocess.Popen(
-        ["python3", str(hook_path), *(args or [])],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env={**base_env, **(env or {})}
+def run_hook(backend, payload, env=None, event=None):
+    command = [sys.executable, str(SRC_DIR / f"{backend}_hook.py")]
+    if event:
+        command.append(event)
+    result = subprocess.run(
+        command,
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        env={**os.environ, **(env or {})},
     )
-    stdout, stderr = process.communicate(input=json.dumps(payload).encode())
-    return stdout.decode(), stderr.decode(), process.returncode
+    assert result.returncode == 0, result.stderr
+    return result
 
 
-def init_test_db(db_path, session_ids):
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(db_path) as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS telemetry (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-                session_id TEXT,
-                event_type TEXT,
-                model TEXT,
-                raw_payload JSON
-            )
-        """)
-        conn.executemany(
-            "DELETE FROM telemetry WHERE session_id = ?",
-            [(s,) for s in session_ids]
+@pytest.mark.parametrize("backend", ["claude", "codex", "agy"])
+@pytest.mark.parametrize("role", ["cli", "orchestrator", "worker"])
+def test_all_launches_use_same_spool_and_table(capture_home, backend, role):
+    home, engine = capture_home
+    identity = str(uuid.uuid4())
+    environment = {}
+    if role != "cli":
+        folder, key = (
+            ("attempts", "CUBICLE_ATTEMPT_ID")
+            if role == "worker"
+            else ("orchestrators", "CUBICLE_ORCHESTRATOR_ID")
         )
-        conn.commit()
-
-
-def test_managed_hook_redacts_secrets_before_spooling(tmp_path):
-    import uuid
-    home = tmp_path / "home"
-    write_config(home)
-    run_id = str(uuid.uuid4())
-    cubicle_home = home / ".cubicle"
-    (cubicle_home / "runs" / run_id).mkdir(parents=True)
-    env = {"CUBICLE_RUN_ID": run_id, "CUBICLE_HOME": str(cubicle_home),
-           "SAMPLE_API_KEY": "synthetic-secret-123456"}
-    _, _, code = run_hook(CODEX_HOOK_PATH,
-                          {"hook_event_name": "PreToolUse", "message": "synthetic-secret-123456"},
-                          home, env=env)
-    assert code == 0
-    paths = list((cubicle_home / "runs" / run_id / "hooks").glob("*.json"))
-    assert len(paths) == 1
-    assert "synthetic-secret-123456" not in paths[0].read_text()
-
-
-def test_agy_hook():
-    print("Testing Antigravity hook...")
-    home_dir = Path(__file__).resolve().parents[1] / "tmp" / "test_agy_home"
-    write_config(home_dir)
-    db_path = db_path_for_home(home_dir)
-    init_test_db(db_path, ["agy_test"])
-
-    stdout, stderr, code = run_hook(
-        AGY_HOOK_PATH,
-        {"hook_event_name": "BeforeTool", "session_id": "agy_test", "model": "gemini-pro"},
-        home_dir,
-    )
-    assert code == 0, f"Antigravity hook failed: {stderr}"
-    assert stdout.strip() == "{}", f"Unexpected stdout: {stdout}"
-
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT event_type, model FROM telemetry WHERE session_id='agy_test' ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-    assert row == ("pre_tool_use", "gemini-pro"), f"Antigravity DB mismatch: {row}"
-    print("  ✅ Antigravity hook passed")
-
-
-def test_agy_hook_contracts():
-    print("Testing Antigravity event responses...")
-    home_dir = Path(__file__).resolve().parents[1] / "tmp" / "test_agy_home"
-    write_config(home_dir)
-
-    payload = {"conversationId": "agy_contract_test", "modelName": "gemini-test"}
-    expected_responses = {
-        "PreToolUse": {"decision": "allow"},
-        "PostToolUse": {},
-        "PreInvocation": {},
-        "PostInvocation": {},
-        "Stop": {"decision": "allow"},
-    }
-    for event, expected in expected_responses.items():
-        stdout, stderr, code = run_hook(
-            AGY_HOOK_PATH, payload, home_dir, args=[event]
-        )
-        assert code == 0, f"{event} hook failed: {stderr}"
-        assert json.loads(stdout) == expected, f"Unexpected {event} output: {stdout}"
-    print("  ✅ Antigravity event responses passed")
-
-
-def test_codex_hook():
-    print("Testing Codex hook...")
-    home_dir = Path(__file__).resolve().parents[1] / "tmp" / "test_codex_home"
-    write_config(home_dir)
-    db_path = db_path_for_home(home_dir)
-    init_test_db(db_path, ["codex_test"])
-
-    stdout, stderr, code = run_hook(
-        CODEX_HOOK_PATH,
-        {"hook_event_name": "PostToolUse", "session_id": "codex_test", "model": "gpt-5.4", "cwd": "/tmp"},
-        home_dir,
-    )
-    assert code == 0, f"Codex hook failed: {stderr}"
-
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT event_type, model FROM telemetry WHERE session_id='codex_test' ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-    assert row == ("post_tool_use", "gpt-5.4"), f"Codex DB mismatch: {row}"
-    print("  ✅ Codex hook passed")
-
-
-def test_claude_hook_session_start_model():
-    print("Testing Claude hook — model present on session_start...")
-    home_dir = Path(__file__).resolve().parents[1] / "tmp" / "test_claude_home"
-    write_config(home_dir)
-    db_path = db_path_for_home(home_dir)
-    init_test_db(db_path, ["claude_session_test"])
-
-    # session_start carries the model
-    stdout, stderr, code = run_hook(
-        CLAUDE_HOOK_PATH,
-        {"hook_event_name": "SessionStart", "session_id": "claude_session_test", "model": "claude-sonnet-4-6"},
-        home_dir,
-    )
-    assert code == 0, f"Claude session_start hook failed: {stderr}"
-
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT event_type, model FROM telemetry WHERE session_id='claude_session_test' ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-    assert row == ("session_start", "claude-sonnet-4-6"), f"Claude session_start DB mismatch: {row}"
-    print("  ✅ Claude session_start model captured")
-
-
-def test_claude_hook_model_resolution_from_db():
-    print("Testing Claude hook — model resolved from session_start record for tool events...")
-    home_dir = Path(__file__).resolve().parents[1] / "tmp" / "test_claude_home"
-    write_config(home_dir)
-    db_path = db_path_for_home(home_dir)
-    init_test_db(db_path, ["claude_resolution_test"])
-
-    # First: session_start populates the model in DB
-    run_hook(
-        CLAUDE_HOOK_PATH,
-        {"hook_event_name": "SessionStart", "session_id": "claude_resolution_test", "model": "claude-sonnet-4-6"},
-        home_dir,
-    )
-
-    # Then: PreToolUse has no model field — should be resolved via DB lookup
-    stdout, stderr, code = run_hook(
-        CLAUDE_HOOK_PATH,
+        (home / folder / identity).mkdir(parents=True)
+        environment = {"CUBICLE_AGENT_ROLE": role, key: identity}
+    result = run_hook(
+        backend,
         {
             "hook_event_name": "PreToolUse",
-            "session_id": "claude_resolution_test",
-            "tool_name": "Read",
-            "tool_input": {"file_path": "/tmp/foo.py"},
-            "tool_use_id": "toolu_abc123",
+            "session_id": "native-session",
+            "model": "observed-model",
         },
-        home_dir,
+        environment,
+        "PreToolUse" if backend == "agy" else None,
     )
-    assert code == 0, f"Claude PreToolUse hook failed: {stderr}"
-
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT event_type, model FROM telemetry WHERE session_id='claude_resolution_test' AND event_type='pre_tool_use' ORDER BY id DESC LIMIT 1"
-        ).fetchone()
-    assert row is not None, "No pre_tool_use record found"
-    assert row[1] == "claude-sonnet-4-6", f"Model not resolved from session: {row}"
-    print("  ✅ Claude model correctly resolved from session_start record")
-
-
-def test_minimal():
-    """Run all hook tests."""
-    print("Starting per-agent hook verification...")
-    test_agy_hook()
-    test_agy_hook_contracts()
-    test_codex_hook()
-    test_claude_hook_session_start_model()
-    test_claude_hook_model_resolution_from_db()
-    print("✅ All hook tests passed!")
+    assert json.loads(result.stdout) == ({"decision": "allow"} if backend == "agy" else {})
+    assert collector.collect_pending(home) == 0
+    assert collector.collect_pending(home) == 0
+    with Session(engine) as db:
+        rows = list(db.scalars(select(store.HookEvent)))
+        assert len(rows) == 1
+        assert rows[0].owner_role == role
+        assert rows[0].backend == backend
+        assert rows[0].native_session_id == "native-session"
+        assert rows[0].event_type == "pre_tool_use"
+        assert rows[0].payload["model"] == "observed-model"
+        if role != "cli":
+            assert rows[0].owner_id == identity
+    assert not (home / "data/telemetry.db").exists()
+    # Capture never exports by itself, regardless of how the CLI was launched.
+    assert not list(home.rglob("export.json"))
 
 
-if __name__ == "__main__":
-    test_minimal()
+@pytest.mark.parametrize(
+    "event,response",
+    [
+        ("PreToolUse", {"decision": "allow"}),
+        ("PostToolUse", {}),
+        ("PreInvocation", {}),
+        ("PostInvocation", {}),
+        ("Stop", {"decision": "allow"}),
+    ],
+)
+def test_agy_native_responses(capture_home, event, response):
+    result = run_hook(
+        "agy", {"conversationId": "native-agy", "modelName": "gemini-test"}, event=event
+    )
+    assert json.loads(result.stdout) == response
 
 
-def test_hook_failure_is_reported_without_payload(tmp_path):
-    home = tmp_path / "hook-home"
-    home.mkdir()
-    marker = "sensitive-payload-marker"
-    stdout, stderr, code = run_hook(CODEX_HOOK_PATH, {"secret": marker}, home)
-    assert code == 0
-    log = (home / ".cubicle" / "logs" / "hooks.log").read_text()
-    assert "telemetry hook failed" in log
-    assert marker not in log
-    assert "telemetry hook failed" in stderr
+def test_direct_native_session_groups_hooks_and_namespaces_providers(capture_home):
+    home, engine = capture_home
+    for backend, event in [
+        ("claude", "SessionStart"),
+        ("claude", "PreToolUse"),
+        ("codex", "SessionStart"),
+    ]:
+        run_hook(backend, {"session_id": "same-native-id", "hook_event_name": event})
+    assert collector.collect_pending(home) == 0
+    with Session(engine) as db:
+        rows = list(db.scalars(select(store.HookEvent)))
+        claude = [row for row in rows if row.backend == "claude"]
+        codex = next(row for row in rows if row.backend == "codex")
+        assert len(claude) == 2
+        assert claude[0].owner_id == claude[1].owner_id
+        assert codex.owner_id != claude[0].owner_id
 
 
-def test_managed_hooks_spool_under_run_without_touching_legacy_database(tmp_path):
-    import uuid
+def test_hook_redaction_is_identical_for_direct_and_managed(capture_home):
+    home, engine = capture_home
+    identity = str(uuid.uuid4())
+    (home / "orchestrators" / identity).mkdir(parents=True)
+    for environment in (
+        {},
+        {"CUBICLE_AGENT_ROLE": "orchestrator", "CUBICLE_ORCHESTRATOR_ID": identity},
+    ):
+        run_hook(
+            "codex",
+            {
+                "session_id": "native",
+                "hook_event_name": "PreToolUse",
+                "message": "synthetic-secret-123456",
+            },
+            {**environment, "SAMPLE_API_KEY": "synthetic-secret-123456"},
+        )
+    assert collector.collect_pending(home) == 0
+    for path in home.glob("*/*/hooks/*.json"):
+        assert "synthetic-secret-123456" not in path.read_text()
+    with Session(engine) as db:
+        assert all(
+            row.payload["message"] == "[REDACTED]" for row in db.scalars(select(store.HookEvent))
+        )
 
-    home = tmp_path / "home"
-    write_config(home)
-    run_id = str(uuid.uuid4())
-    cubicle_home = home / ".cubicle"
-    (cubicle_home / "runs" / run_id).mkdir(parents=True)
-    env = {"CUBICLE_RUN_ID": run_id, "CUBICLE_HOME": str(cubicle_home)}
-    for path, event in ((CODEX_HOOK_PATH, "PreToolUse"), (CLAUDE_HOOK_PATH, "PreToolUse"),
-                        (AGY_HOOK_PATH, "PreToolUse")):
-        out, err, code = run_hook(path, {"hook_event_name": event, "session_id": "test"},
-                                  home, env=env)
-        assert code == 0, err
-        assert json.loads(out) == ({"decision": "allow"} if path == AGY_HOOK_PATH else {})
-    events = list((cubicle_home / "runs" / run_id / "hooks").glob("*.json"))
-    assert len(events) == 3
-    assert all(json.loads(path.read_text())["event_type"] == "pre_tool_use" for path in events)
-    assert not db_path_for_home(home).exists()
+
+def test_capture_without_database_stays_durable_in_same_spool(capture_home, monkeypatch):
+    home, _ = capture_home
+    monkeypatch.delenv("CUBICLE_DATABASE_URL")
+    run_hook("claude", {"hook_event_name": "SessionStart", "session_id": "offline"})
+    assert len(list((home / "sessions").glob("*/hooks/*.json"))) == 1
+    assert not (home / "data/telemetry.db").exists()
+
+
+def test_hook_failure_is_reported_without_payload(capture_home):
+    home, _ = capture_home
+    config = yaml.safe_load((home / "config.yaml").read_text())
+    del config["agents"]
+    (home / "config.yaml").write_text(yaml.safe_dump(config))
+    result = run_hook("codex", {"secret": "sensitive-payload-marker"})
+    log = (home / "logs/hooks.log").read_text()
+    assert "telemetry hook failed" in result.stderr + log
+    assert "sensitive-payload-marker" not in log
