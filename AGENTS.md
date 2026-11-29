@@ -19,8 +19,8 @@ available explicitly, alongside retained Ollama and OpenRouter dependencies.
 Use Python 3.11+ and the project virtual environment. Install with:
 
 ```bash
-uv venv
-uv pip install -e '.[dev,telemetry]'
+make install  # editable user-level CLI with MLflow support
+make dev      # project environment for development and demos
 ```
 
 Useful commands:
