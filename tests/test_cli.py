@@ -207,8 +207,35 @@ def test_init_new_config_keeps_legacy_hook_mappings(monkeypatch, tmp_path):
     cli.main(["init"])
     config = cli.yaml.safe_load((tmp_path / "config.yaml").read_text())
     assert config["orchestrator"]["backend"] == "codex"
+    assert config["orchestrator"]["agents"]["claude"]["model"] == "claude-sonnet-4-6"
     assert "supervisor" not in config
     assert "codex" in config["agents"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "backend", "prompt"),
+    [
+        (["claude"], "claude", None),
+        (["agy", "Review this"], "agy", "Review this"),
+        (["Review this"], None, "Review this"),
+        (["--backend", "codex", "Review this"], "codex", "Review this"),
+    ],
+)
+def test_orchestrate_agent_selection(monkeypatch, arguments, backend, prompt):
+    from cubicle import orchestration
+
+    captured = []
+    monkeypatch.setattr(cli, "load_shared_env", lambda: {})
+    monkeypatch.setattr(orchestration, "launch", lambda *args: captured.append(args) or 0)
+    cli.main(["orchestrate", *arguments])
+    assert captured[0][2] == backend
+    assert captured[0][5] == prompt
+
+
+def test_orchestrate_rejects_conflicting_agents(monkeypatch):
+    monkeypatch.setattr(cli, "load_shared_env", lambda: {})
+    with pytest.raises(SystemExit):
+        cli.main(["orchestrate", "claude", "--backend", "codex"])
 
 
 def test_shared_env_is_private(monkeypatch, tmp_path):

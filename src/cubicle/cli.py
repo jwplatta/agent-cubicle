@@ -569,6 +569,9 @@ Examples:
     orchestrate_parser.add_argument("--backend", choices=list(LLM_WRAPPERS))
     orchestrate_parser.add_argument("--model")
     orchestrate_parser.add_argument("--effort")
+    orchestrate_parser.add_argument(
+        "agent_or_prompt", nargs="?", help="Agent (codex, claude, agy) or initial request"
+    )
     orchestrate_parser.add_argument("prompt", nargs="?", help="Optional initial user request")
 
     subparsers.add_parser("db-init", help="Initialize the Cubicle database schema")
@@ -683,16 +686,22 @@ Examples:
     elif args.command == "orchestrate":
         from cubicle import orchestration
 
+        positional_agent = args.agent_or_prompt if args.agent_or_prompt in LLM_WRAPPERS else None
+        if positional_agent and args.backend and positional_agent != args.backend:
+            die("Positional agent conflicts with --backend")
+        if args.prompt and not positional_agent:
+            die("Specify an agent before the initial request")
+        initial_message = args.prompt if positional_agent else args.agent_or_prompt
         for name, value in load_shared_env().items():
             os.environ.setdefault(name, value)
         try:
             code = orchestration.launch(
                 Path(os.environ.get("CUBICLE_HOME", CUBICLE_HOME)),
                 lambda agent, argv: launch_agent(agent, argv, supervised=True),
-                args.backend,
+                positional_agent or args.backend,
                 args.model,
                 args.effort,
-                args.prompt,
+                initial_message,
             )
             if code:
                 raise SystemExit(128 - code if code < 0 else code)

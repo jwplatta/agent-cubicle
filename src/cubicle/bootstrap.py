@@ -19,11 +19,6 @@ def initialize(home: Path) -> Path:
         try:
             with config.open("x") as stream:
                 defaults = yaml.safe_load((RESOURCE_DIR.parent / "default_config.yaml").read_text())
-                defaults["orchestrator"] = {
-                    "backend": "codex",
-                    "model": "gpt-6.1-terra",
-                    "reasoning_effort": "low",
-                }
                 yaml.safe_dump(defaults, stream, sort_keys=False)
         except FileExistsError:
             pass
