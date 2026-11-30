@@ -17,7 +17,7 @@ from cubicle.session_context import IDENTITY_KEYS
 
 # Define the root of the cubicle installation
 PACKAGE_ROOT = Path(__file__).parent
-CUBICLE_HOME = Path.home() / ".cubicle"
+CUBICLE_HOME = Path(os.environ.get("CUBICLE_HOME", Path.home() / ".cubicle"))
 HOOKS_INSTALL_DIR = CUBICLE_HOME / "hooks"
 CUBICLE_CONFIG = CUBICLE_HOME / "config.yaml"
 ENV_FILE = CUBICLE_HOME / ".env"
@@ -291,7 +291,10 @@ def update_json_settings(agent, settings_path, hook_script, events):
             settings["hooksConfig"] = {}
         settings["hooksConfig"]["enabled"] = True
     elif agent == "claude":
-        settings["disableAllHooks"] = False
+        settings.setdefault("disableAllHooks", False)
+        if settings["disableAllHooks"]:
+            print("Claude hooks are disabled in existing settings; enable them to capture events.",
+                  file=sys.stderr)
 
     if "hooks" not in settings:
         settings["hooks"] = {}
@@ -359,7 +362,10 @@ def update_codex_toml(config_path, hook_script, events):
     document = tomlkit.parse(config_path.read_text() if config_path.exists() else "")
     _remove_codex_hooks(document)
     features = document.setdefault("features", tomlkit.table())
-    features["hooks"] = True
+    features.setdefault("hooks", True)
+    if not features["hooks"]:
+        print("Codex hooks are disabled in existing settings; enable them to capture events.",
+              file=sys.stderr)
     hooks = document.setdefault("hooks", tomlkit.table())
     for event in events:
         groups = hooks.setdefault(event, tomlkit.aot())
@@ -495,11 +501,18 @@ def _ensure_resources():
 
 
 def init_hooks(agent=None):
+    if agent is None:
+        for backend in ("claude", "codex", "agy"):
+            init_hooks(backend)
+        (CUBICLE_HOME / ".native-hooks-installed").touch()
+        return
     _ensure_resources()
 
     if agent:
         hook_script = HOOKS_INSTALL_DIR / AGENT_HOOKS[agent]
         home_dir = get_agent_home(agent)
+        if agent != "agy":
+            home_dir.mkdir(parents=True, exist_ok=True)
         cfg = load_config()
         events = list(cfg["agents"][agent]["event_mapping"].keys())
         for event in {"agy": ["SessionStart"], "codex": ["Interrupt"]}.get(agent, []):
@@ -516,8 +529,12 @@ def init_hooks(agent=None):
             update_json_settings(agent, home_dir / "settings.json", hook_script, events)
 
         print(f"Hooks registered for {agent} pointing to {hook_script}")
-    else:
-        print("No agent specified. Use --agent <name> to register hooks.")
+
+
+def ensure_native_hooks():
+    """Register hooks once for installs that did not run the setup command."""
+    if not (CUBICLE_HOME / ".native-hooks-installed").exists():
+        init_hooks()
 
 
 def del_hooks(agent):
@@ -695,6 +712,7 @@ Examples:
         for name, value in load_shared_env().items():
             os.environ.setdefault(name, value)
         try:
+            ensure_native_hooks()
             code = orchestration.launch(
                 Path(os.environ.get("CUBICLE_HOME", CUBICLE_HOME)),
                 lambda agent, argv: launch_agent(agent, argv, supervised=True),

@@ -6,7 +6,7 @@ Use `cubicle --help` and `cubicle COMMAND --help` for current arguments.
 | --- | --- |
 | `orchestrate [AGENT] [PROMPT] [--backend BACKEND] [--model MODEL] [--effort EFFORT]` | Start a managed interactive orchestrator. |
 | `init` | Create local directories/configuration and deploy the orchestrator prompt. |
-| `init-hooks --agent BACKEND` / `del-hooks --agent BACKEND` | Register/refresh or unregister native hooks. |
+| `init-hooks [--agent BACKEND]` / `del-hooks --agent BACKEND` | Register or refresh native hooks (all three by default), or unregister a backend. |
 | `db-init` | Initialize/migrate the operational schema and replay spooled hooks. |
 | `worker-models` / `evaluation-config` | Inspect accepted models/efforts and task categories/rubrics. |
 | `attempt delegate ASSIGNMENT.json` | Dispatch a bounded assignment through Cubicle. |

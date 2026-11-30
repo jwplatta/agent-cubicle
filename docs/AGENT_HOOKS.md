@@ -28,14 +28,12 @@ identify the provider-reported model without fabricating it on other events.
 
 ```bash
 cubicle db-init
-cubicle init-hooks --agent codex
-cubicle init-hooks --agent claude
-cubicle init-hooks --agent agy
 ```
 
-Use the Python environment containing the current Cubicle install. These commands
-refresh adapter/helper copies and register absolute command paths in native config.
-`cubicle orchestrate` also refreshes those copies without changing registrations.
+`make install` registers hooks for all three backends. Other installation methods
+register them on the first `cubicle orchestrate` launch. `cubicle init-hooks` can
+also register or repair all three manually. `cubicle orchestrate` refreshes the
+adapter/helper copies; existing hook-disable settings are preserved.
 A native agent may require trust approval or restart after changing hooks.
 
 Both direct and managed sessions use `CUBICLE_HOME`, normally `~/.cubicle`.
