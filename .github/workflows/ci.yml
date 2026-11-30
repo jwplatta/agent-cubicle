@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  quality:
-    name: quality
+  checks:
+    name: checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
