@@ -35,7 +35,7 @@ agent CLI. Refresh installed hooks with `init-hooks` after upgrading capture cod
 ```bash
 cubicle orchestrate
 # Or select an orchestrator explicitly:
-cubicle orchestrate --backend claude --model sonnet --effort low
+cubicle orchestrate claude
 # Demo with an actual orchestrator and two separate workers:
 make dev  # once, to prepare the demo/test environment
 .venv/bin/python scripts/demo_agent_mlflow.py --orchestrate --agent agy --agent claude

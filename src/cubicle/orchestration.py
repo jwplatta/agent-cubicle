@@ -54,15 +54,23 @@ def launch(home, launcher, backend=None, model=None, effort=None, initial_messag
     if not isinstance(settings, dict):
         raise ValueError("orchestrator configuration must be a mapping")
     chosen_backend = backend or settings.get("backend", "codex")
-    # An explicit backend switch gets that backend's own model default.
-    configured_model = (
-        settings.get("model") if chosen_backend == settings.get("backend", "codex") else None
-    )
+    agents = settings.get("agents", {})
+    if not isinstance(agents, dict):
+        raise ValueError("orchestrator agents configuration must be a mapping")
+    preset = agents.get(chosen_backend, {})
+    if not isinstance(preset, dict):
+        raise ValueError(f"orchestrator configuration for {chosen_backend} must be a mapping")
+    # Preserve settings from configurations created before per-agent presets.
+    legacy = settings if chosen_backend == settings.get("backend", "codex") else {}
+    configured_model = preset.get("model", legacy.get("model"))
+    configured_effort = preset.get("reasoning_effort", legacy.get("reasoning_effort"))
     chosen = resolve(
         AgentConfig(
             chosen_backend,
             model or configured_model,
-            reasoning_effort=effort or settings.get("reasoning_effort"),
+            reasoning_effort=effort if effort is not None else (
+                configured_effort if model is None else None
+            ),
         )
     )
     if chosen.backend not in {"claude", "codex", "agy"}:

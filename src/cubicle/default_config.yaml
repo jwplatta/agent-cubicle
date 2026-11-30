@@ -2,6 +2,19 @@ limits:
   codex_max_used_percent: 80
   agy_max_used_percent: 80
 
+orchestrator:
+  backend: codex
+  agents:
+    codex:
+      model: gpt-6.1-terra
+      reasoning_effort: low
+    claude:
+      model: claude-sonnet-4-6
+      reasoning_effort: low
+    agy:
+      model: gemini-4-carbon
+      reasoning_effort: low
+
 events:
   - session_start
   - session_end

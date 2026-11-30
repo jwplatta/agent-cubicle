@@ -4,7 +4,7 @@ Use `cubicle --help` and `cubicle COMMAND --help` for current arguments.
 
 | Command | Purpose |
 | --- | --- |
-| `orchestrate [--backend BACKEND] [--model MODEL] [--effort EFFORT] [PROMPT]` | Start a managed interactive orchestrator. |
+| `orchestrate [AGENT] [PROMPT] [--backend BACKEND] [--model MODEL] [--effort EFFORT]` | Start a managed interactive orchestrator. |
 | `init` | Create local directories/configuration and deploy the orchestrator prompt. |
 | `init-hooks --agent BACKEND` / `del-hooks --agent BACKEND` | Register/refresh or unregister native hooks. |
 | `db-init` | Initialize/migrate the operational schema and replay spooled hooks. |

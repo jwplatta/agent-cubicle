@@ -60,9 +60,24 @@ was never recorded.
 Launch `cubicle orchestrate` to start the configured interactive orchestrator.
 Its canonical standing prompt is `agents/orchestrator.md`, bundled with the CLI
 and deployed as a versioned copy. No additional skill is required. Codex is the
-default orchestrator backend; override with `--backend claude` or `--backend agy`,
-and optionally `--model` / `--effort`. Persistent settings live in the `orchestrator`
-section of `~/.cubicle/config.yaml` (backend, model, reasoning_effort).
+default orchestrator backend; select another with `cubicle orchestrate claude` or
+`cubicle orchestrate agy`. Add an initial request as a quoted argument, or use
+`--model` and `--effort` for a one-time override. `--backend` remains supported.
+Set the default backend and each agent's preset in `~/.cubicle/config.yaml`:
+
+```yaml
+orchestrator:
+  backend: codex
+  agents:
+    codex: {model: gpt-6.1-terra, reasoning_effort: low}
+    claude: {model: claude-sonnet-4-6, reasoning_effort: low}
+    agy: {model: gemini-4-carbon, reasoning_effort: low}
+```
+
+Existing configurations using `orchestrator.model` and `reasoning_effort` continue
+to work for their configured backend. For other agents, missing settings use the
+model catalog defaults. An explicit model without `--effort` uses that model's
+catalog default effort.
 The normal toolset excludes LLM judges; explicit optional review commands remain
 available. The former graph-based supervisor workflow has been removed.
 Native CLI authentication is reused.

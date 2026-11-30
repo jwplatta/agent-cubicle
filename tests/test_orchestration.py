@@ -13,6 +13,36 @@ from cubicle import bootstrap, mcp_server, orchestration, rubrics, store
 from cubicle.agents import AgentConfig, Assignment, CLIAdapter
 
 
+def test_orchestrator_presets_and_legacy_config(monkeypatch, tmp_path):
+    import yaml
+    from cubicle import orchestrator_lifecycle
+
+    monkeypatch.setattr(orchestrator_lifecycle, "start_monitor", lambda *args: None)
+    monkeypatch.setenv("CUBICLE_DATABASE_URL", f"sqlite:///{tmp_path / 'state.db'}")
+    monkeypatch.setenv("CUBICLE_HOME", str(tmp_path))
+    bootstrap.initialize(tmp_path)
+    config_path = tmp_path / "config.yaml"
+    config = yaml.safe_load(config_path.read_text())
+    config["orchestrator"] = {
+        "backend": "claude",
+        "model": "opus",
+        "reasoning_effort": "medium",
+        "agents": {"codex": {"model": "gpt-6.2-sol", "reasoning_effort": "high"}},
+    }
+    config_path.write_text(yaml.safe_dump(config))
+    launches = []
+    def launcher(agent, args):
+        launches.append((agent, args))
+    orchestration.launch(tmp_path, launcher)
+    orchestration.launch(tmp_path, launcher, backend="codex")
+    orchestration.launch(tmp_path, launcher, backend="claude", model="haiku")
+    assert launches[0][1][launches[0][1].index("--model") + 1] == "claude-opus-4-6"
+    assert launches[0][1][launches[0][1].index("--effort") + 1] == "medium"
+    assert "gpt-6.2-sol" in launches[1][1]
+    assert 'model_reasoning_effort="high"' in launches[1][1]
+    assert "--effort" not in launches[2][1]
+
+
 @pytest.mark.parametrize("backend", ["codex", "claude", "agy"])
 def test_orchestrate_launches_fresh_owner_with_versioned_prompt_and_model(
     monkeypatch, tmp_path, backend
