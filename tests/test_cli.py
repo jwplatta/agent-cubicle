@@ -1,6 +1,36 @@
 import pytest
+import json
+import tomllib
 
 from cubicle import cli
+
+
+def test_automatic_hook_setup_preserves_settings_and_is_idempotent(monkeypatch, tmp_path):
+    home = tmp_path / "cubicle"
+    agents = tmp_path / "agents"
+    claude = agents / "claude"
+    codex = agents / "codex"
+    claude.mkdir(parents=True)
+    codex.mkdir(parents=True)
+    (claude / "settings.json").write_text(json.dumps({"disableAllHooks": True, "theme": "dark"}))
+    (codex / "config.toml").write_text("[features]\nhooks = false\n")
+    monkeypatch.setattr(cli, "CUBICLE_HOME", home)
+    monkeypatch.setattr(cli, "CUBICLE_CONFIG", home / "config.yaml")
+    monkeypatch.setattr(cli, "HOOKS_INSTALL_DIR", home / "hooks")
+    monkeypatch.setattr(cli, "AGY_HOOKS_JSON", agents / "agy" / "hooks.json")
+    monkeypatch.setattr(cli, "get_agent_home", lambda agent: agents / agent)
+
+    cli.ensure_native_hooks()
+    cli.ensure_native_hooks()
+    assert (home / ".native-hooks-installed").exists()
+    claude_settings = json.loads((claude / "settings.json").read_text())
+    assert claude_settings["disableAllHooks"] is True
+    assert claude_settings["theme"] == "dark"
+    codex_settings = tomllib.loads((codex / "config.toml").read_text())
+    assert codex_settings["features"]["hooks"] is False
+    assert len(codex_settings["hooks"]["SessionStart"]) == 1
+    assert "cubicle-telemetry" in json.loads((agents / "agy" / "hooks.json").read_text())
+    assert not (agents / "copilot").exists()
 
 
 def test_codex_hook_registration_preserves_unrelated_settings(tmp_path):
@@ -226,6 +256,7 @@ def test_orchestrate_agent_selection(monkeypatch, arguments, backend, prompt):
 
     captured = []
     monkeypatch.setattr(cli, "load_shared_env", lambda: {})
+    monkeypatch.setattr(cli, "ensure_native_hooks", lambda: None)
     monkeypatch.setattr(orchestration, "launch", lambda *args: captured.append(args) or 0)
     cli.main(["orchestrate", *arguments])
     assert captured[0][2] == backend

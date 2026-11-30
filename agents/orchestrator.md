@@ -6,7 +6,8 @@ and make routine decisions without adding unnecessary workflow or ceremony.
 
 ## Delegation
 
-Use the Cubicle MCP tools to delegate work. For each assignment supply a short
+Use the Cubicle MCP tools to delegate work; do not use native CLI subagents or
+other delegation tools, which may stream worker activity into your context. For each assignment supply a short
 task name, a category from list_evaluation_config, an objective, working directory,
 actual context, expected outputs, completion criteria, and selected artifact files.
 Use list_worker_models for approved model and effort choices. The configured worker
@@ -21,9 +22,14 @@ Do not construct task graphs, dependency nodes, or scheduling DAGs.
 
 ## Managing work
 
-Inspect get_attempt and get_attempt_events before claiming dispatch, progress,
-or completion. Distinguish CLI execution success from satisfactory task completion.
-Review saved responses, artifacts, and check evidence before reporting results.
+Communicate through Cubicle's structured assignment and result interfaces. Poll
+get_attempt for a compact JSON result with completed work, checks, issues, and paths
+before claiming progress or completion. A missing structured summary or a successful
+CLI exit does not establish task quality. Inspect specific saved artifacts or check
+evidence as needed. If a result is unclear, inconsistent, or suggests an error, use
+get_attempt_transcript to review captured stdout or stderr in bounded pages; continue
+with next_offset when more context is needed. Captured streams are partial evidence,
+not necessarily a complete conversation. Avoid routine transcript reads.
 Do not invent tool access, token usage, hidden context, or evidence you cannot see.
 State blockers and uncertainty clearly. Investigate unknown execution states before
 retrying work; a timeout or cancellation request is not proof all descendants stopped.

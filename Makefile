@@ -19,6 +19,7 @@ help:
 
 install:
 	$(UV) tool install --python "$(PYTHON)" --editable --force '.[telemetry]'
+	"$$($(UV) tool dir --bin)/cubicle" init-hooks
 
 install-local: install
 

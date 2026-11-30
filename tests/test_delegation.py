@@ -12,6 +12,55 @@ from cubicle import delegation, store
 from cubicle.agents import AgentConfig, Assignment
 
 
+def test_transcript_pages_preserve_unicode_and_allow_complete_review(tmp_path):
+    import uuid
+
+    attempt_id = str(uuid.uuid4())
+    run_dir = delegation.directory(tmp_path, attempt_id)
+    run_dir.mkdir(parents=True)
+    original = "abc😀def\n" * 10
+    (run_dir / "stdout.jsonl").write_text(original)
+    (run_dir / "stderr.log").write_text("failure details")
+    offset, chunks = 0, []
+    while True:
+        page = delegation.transcript(tmp_path, attempt_id, offset=offset, max_bytes=5)
+        chunks.append(page["text"])
+        assert page["next_offset"] > offset
+        offset = page["next_offset"]
+        if page["eof"]:
+            break
+    assert "".join(chunks) == original
+    assert delegation.transcript(tmp_path, attempt_id, "stderr")["text"] == "failure details"
+    with pytest.raises(ValueError):
+        delegation.transcript(tmp_path, attempt_id, stream="../context.json")
+    with pytest.raises(ValueError):
+        delegation.transcript(tmp_path, attempt_id, max_bytes=8193)
+
+
+def test_orchestrator_result_bounds_worker_text_and_keeps_evidence(tmp_path):
+    import uuid
+
+    attempt_id = str(uuid.uuid4())
+    response = {key: ["x" * 500] * 20 for key in ("completed", "checks", "issues", "paths")}
+    attempt = {
+        "id": attempt_id,
+        "status": "succeeded",
+        "assignment": {"context": "secret"},
+        "result": {"final_response": json.dumps(response), "prompt": "transcript"},
+    }
+    summary = delegation.orchestrator_result(tmp_path, attempt)
+    assert summary["summary_format"] == "structured"
+    assert len(summary["summary"]["completed"]) == 8
+    assert len(summary["summary"]["completed"][0]) == 400
+    assert "transcript" not in json.dumps(summary)
+    assert summary["evidence_directory"] == str(tmp_path / "attempts" / attempt_id)
+    attempt["result"]["final_response"] = "y" * 10000
+    fallback = delegation.orchestrator_result(tmp_path, attempt)
+    assert fallback["summary_format"] == "unavailable"
+    assert fallback["response_truncated"] is True
+    assert len(fallback["response_excerpt"]) == 1200
+
+
 def test_graph_independent_execution_is_replayable(monkeypatch, tmp_path):
     engine = create_engine(f"sqlite:///{tmp_path / 'attempts.db'}")
     store.initialize_database(engine)

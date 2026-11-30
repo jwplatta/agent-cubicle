@@ -129,9 +129,11 @@ def get_orchestrator_events(session_id: str | None = None, limit: int = 50) -> l
 
 @mcp.tool()
 def get_attempt(attempt_id: str) -> dict:
-    """Inspect a bounded assignment's status, result, and supplied context."""
+    """Inspect status and a compact result; full evidence remains on disk."""
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
     result = delegation.reconcile(get_engine(), home, attempt_id)
+    if os.environ.get("CUBICLE_ORCHESTRATOR_MODE") == "1":
+        return delegation.orchestrator_result(home, result)
     result["grading"] = evaluation.grading_status(result)
     return result
 
@@ -173,6 +175,20 @@ def get_attempt_events(attempt_id: str, offset: int = 0, limit: int = 50) -> dic
 
 
 @mcp.tool()
+def get_attempt_transcript(
+    attempt_id: str, stream: str = "stdout", offset: int = 0, max_bytes: int = 4096
+) -> dict:
+    """Inspect a page of captured redacted native output when investigating an issue.
+
+    Choose stdout or stderr; continue with next_offset until eof. Output may still
+    grow while a worker runs. Capture is partial evidence, not guaranteed history.
+    """
+    delegation.inspect_attempt(get_engine(), attempt_id)
+    home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
+    return delegation.transcript(home, attempt_id, stream, offset, max_bytes)
+
+
+@mcp.tool()
 def cancel_attempt(attempt_id: str) -> dict:
     """Request cancellation of an identified worker manager process group."""
     if os.environ.get("CUBICLE_ENABLE_WORKERS") != "1":
@@ -184,7 +200,10 @@ def cancel_attempt(attempt_id: str) -> dict:
 def recover_attempt(attempt_id: str) -> dict:
     """Recover a terminal assignment or conservatively inspect a missing manager."""
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
-    return delegation.recover(get_engine(), home, attempt_id)
+    result = delegation.recover(get_engine(), home, attempt_id)
+    if os.environ.get("CUBICLE_ORCHESTRATOR_MODE") == "1":
+        return delegation.orchestrator_result(home, result)
+    return result
 
 
 @mcp.tool()
@@ -248,7 +267,7 @@ async def configure_orchestrator_tools():
         "get_orchestrator_session",
         "get_orchestrator_events",
         "get_attempt",
-        "get_attempt_events",
+        "get_attempt_transcript",
         "cancel_attempt",
         "recover_attempt",
         "export_attempt",

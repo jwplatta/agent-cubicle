@@ -15,9 +15,6 @@ cubicle set-env CUBICLE_DATABASE_URL 'postgresql+psycopg://USER:PASSWORD@localho
 cubicle set-env MLFLOW_TRACKING_URI http://localhost:5005
 cubicle set-env CUBICLE_MLFLOW_EXPERIMENT cubicle
 cubicle db-init
-cubicle init-hooks --agent codex
-cubicle init-hooks --agent claude
-cubicle init-hooks --agent agy
 ```
 
 `make install` uses uv to install an editable user-level `cubicle` command with
@@ -28,7 +25,10 @@ is an alias. If uv reports its executable directory is missing from PATH, run
 `make install PYTHON=3.12` if needed.
 
 Keep credentials local. Native hook trust/enablement may require a step in the
-agent CLI. Refresh installed hooks with `init-hooks` after upgrading capture code.
+agent CLI. Installation registers hooks for Claude, Codex, and agy; an installation
+made by another method registers them on the first `cubicle orchestrate` launch.
+Existing explicit hook-disable settings are preserved. Run `cubicle init-hooks` to
+register or repair all three manually.
 
 ## Use
 

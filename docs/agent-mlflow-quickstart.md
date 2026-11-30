@@ -82,10 +82,10 @@ The normal toolset excludes LLM judges; explicit optional review commands remain
 available. The former graph-based supervisor workflow has been removed.
 Native CLI authentication is reused.
 
-Install native hooks once per backend with `cubicle init-hooks --agent codex`
-(and likewise claude/agy); Codex may require its native hook trust step.
-`cubicle orchestrate` refreshes the shared routing helpers on startup without
-rewriting native hook registrations. Its initial session record contains the
+`make install` registers native hooks for Claude, Codex, and agy. Other installation
+methods register them on the first `cubicle orchestrate` launch. Codex may require
+its native hook trust step; existing disabled-hook settings are preserved.
+`cubicle orchestrate` refreshes the shared routing helpers on startup. Its initial session record contains the
 prompt/hash, full redacted launch command, selected model/effort, and working path.
 Use get_orchestrator_session/get_orchestrator_events to inspect available records.
 
