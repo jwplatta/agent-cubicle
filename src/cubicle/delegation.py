@@ -158,13 +158,55 @@ def delegate(engine, home, assignment):
 
 def render(assignment):
     return (
-        "Complete this bounded assignment. Return your outputs, checks, and blockers.\n"
+        "Complete this bounded assignment. Your final response must be a concise JSON object "
+        "with keys completed, checks, issues, and paths. Each value must be an array of "
+        "short strings. Include relevant file paths and errors, not research transcripts, "
+        "tool output, or file contents. Report uncertainty and incomplete work honestly.\n"
         + json.dumps(
             {key: value for key, value in asdict(assignment).items() if key != "config"},
             ensure_ascii=False,
             indent=2,
         )
     )
+
+
+def orchestrator_result(home, attempt):
+    """Provide bounded task evidence without returning the worker transcript or assignment."""
+    result = attempt.get("result") or {}
+    response = result.get("final_response")
+    parsed = None
+    if isinstance(response, str):
+        candidate = response.strip()
+        if candidate.startswith("```json\n") and candidate.endswith("```"):
+            candidate = candidate[8:-3].strip()
+        try:
+            parsed = json.loads(candidate)
+        except (ValueError, TypeError):
+            pass
+    fields = ("completed", "checks", "issues", "paths")
+    structured = isinstance(parsed, dict) and all(
+        isinstance(parsed.get(key), list) and all(isinstance(item, str) for item in parsed[key])
+        for key in fields
+    )
+    summary = {key: [item[:400] for item in parsed[key][:8]] for key in fields} if structured else None
+    run_dir = directory(home, attempt["id"])
+    output = {
+        "attempt_id": attempt["id"],
+        "status": attempt["status"],
+        "summary": summary,
+        "summary_format": "structured" if structured else "unavailable",
+        "evidence_directory": str(run_dir),
+    }
+    if not structured and isinstance(response, str):
+        output["response_excerpt"] = response[:1200]
+        output["response_truncated"] = len(response) > 1200
+    for key in ("exit_code", "timed_out", "export_status"):
+        if key in result and isinstance(result[key], (str, int, bool)):
+            output[key] = result[key]
+    for key in ("error", "recovery_detail", "artifact_error"):
+        if isinstance(result.get(key), str):
+            output[key] = result[key][:400]
+    return output
 
 
 def summarize(backend, records, exit_code):

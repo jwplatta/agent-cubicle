@@ -129,9 +129,11 @@ def get_orchestrator_events(session_id: str | None = None, limit: int = 50) -> l
 
 @mcp.tool()
 def get_attempt(attempt_id: str) -> dict:
-    """Inspect a bounded assignment's status, result, and supplied context."""
+    """Inspect status and a compact result; full evidence remains on disk."""
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
     result = delegation.reconcile(get_engine(), home, attempt_id)
+    if os.environ.get("CUBICLE_ORCHESTRATOR_MODE") == "1":
+        return delegation.orchestrator_result(home, result)
     result["grading"] = evaluation.grading_status(result)
     return result
 
@@ -184,7 +186,10 @@ def cancel_attempt(attempt_id: str) -> dict:
 def recover_attempt(attempt_id: str) -> dict:
     """Recover a terminal assignment or conservatively inspect a missing manager."""
     home = os.environ.get("CUBICLE_HOME", os.path.expanduser("~/.cubicle"))
-    return delegation.recover(get_engine(), home, attempt_id)
+    result = delegation.recover(get_engine(), home, attempt_id)
+    if os.environ.get("CUBICLE_ORCHESTRATOR_MODE") == "1":
+        return delegation.orchestrator_result(home, result)
+    return result
 
 
 @mcp.tool()
@@ -248,7 +253,6 @@ async def configure_orchestrator_tools():
         "get_orchestrator_session",
         "get_orchestrator_events",
         "get_attempt",
-        "get_attempt_events",
         "cancel_attempt",
         "recover_attempt",
         "export_attempt",

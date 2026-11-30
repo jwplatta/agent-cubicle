@@ -783,6 +783,7 @@ Examples:
             import asyncio
             from cubicle.mcp_server import configure_orchestrator_tools
 
+            os.environ["CUBICLE_ORCHESTRATOR_MODE"] = "1"
             asyncio.run(configure_orchestrator_tools())
         mcp.run(transport=args.transport)
     elif args.command == "set-env":

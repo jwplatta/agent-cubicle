@@ -94,6 +94,7 @@ def test_normal_orchestrator_tools_exclude_graph_and_judging(monkeypatch):
     names = {
         "delegate_assignment",
         "get_orchestrator_session",
+        "get_attempt_events",
         "add_node",
         "start_attempt_review",
         "record_attempt_evaluation",
