@@ -68,9 +68,9 @@ def launch(home, launcher, backend=None, model=None, effort=None, initial_messag
         AgentConfig(
             chosen_backend,
             model or configured_model,
-            reasoning_effort=effort if effort is not None else (
-                configured_effort if model is None else None
-            ),
+            reasoning_effort=effort
+            if effort is not None
+            else (configured_effort if model is None else None),
         )
     )
     if chosen.backend not in {"claude", "codex", "agy"}:

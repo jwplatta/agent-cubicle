@@ -13,7 +13,7 @@ def test_automatic_hook_setup_preserves_settings_and_is_idempotent(monkeypatch, 
     claude.mkdir(parents=True)
     codex.mkdir(parents=True)
     (claude / "settings.json").write_text(json.dumps({"disableAllHooks": True, "theme": "dark"}))
-    (codex / "config.toml").write_text('[features]\nhooks = false\n')
+    (codex / "config.toml").write_text("[features]\nhooks = false\n")
     monkeypatch.setattr(cli, "CUBICLE_HOME", home)
     monkeypatch.setattr(cli, "CUBICLE_CONFIG", home / "config.yaml")
     monkeypatch.setattr(cli, "HOOKS_INSTALL_DIR", home / "hooks")

@@ -293,8 +293,10 @@ def update_json_settings(agent, settings_path, hook_script, events):
     elif agent == "claude":
         settings.setdefault("disableAllHooks", False)
         if settings["disableAllHooks"]:
-            print("Claude hooks are disabled in existing settings; enable them to capture events.",
-                  file=sys.stderr)
+            print(
+                "Claude hooks are disabled in existing settings; enable them to capture events.",
+                file=sys.stderr,
+            )
 
     if "hooks" not in settings:
         settings["hooks"] = {}
@@ -364,8 +366,10 @@ def update_codex_toml(config_path, hook_script, events):
     features = document.setdefault("features", tomlkit.table())
     features.setdefault("hooks", True)
     if not features["hooks"]:
-        print("Codex hooks are disabled in existing settings; enable them to capture events.",
-              file=sys.stderr)
+        print(
+            "Codex hooks are disabled in existing settings; enable them to capture events.",
+            file=sys.stderr,
+        )
     hooks = document.setdefault("hooks", tomlkit.table())
     for event in events:
         groups = hooks.setdefault(event, tomlkit.aot())

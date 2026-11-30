@@ -31,8 +31,10 @@ def test_orchestrator_presets_and_legacy_config(monkeypatch, tmp_path):
     }
     config_path.write_text(yaml.safe_dump(config))
     launches = []
+
     def launcher(agent, args):
         launches.append((agent, args))
+
     orchestration.launch(tmp_path, launcher)
     orchestration.launch(tmp_path, launcher, backend="codex")
     orchestration.launch(tmp_path, launcher, backend="claude", model="haiku")
@@ -111,8 +113,12 @@ def test_normal_orchestrator_tools_exclude_graph_and_judging(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "mcp", Server())
     asyncio.run(mcp_server.configure_orchestrator_tools())
-    assert names == {"delegate_assignment", "get_orchestrator_session", "run_attempt_check",
-                     "get_attempt_transcript"}
+    assert names == {
+        "delegate_assignment",
+        "get_orchestrator_session",
+        "run_attempt_check",
+        "get_attempt_transcript",
+    }
 
 
 def test_human_rubric_is_shared_and_category_is_normalized(tmp_path):

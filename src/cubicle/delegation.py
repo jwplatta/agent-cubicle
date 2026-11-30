@@ -68,8 +68,13 @@ def transcript(home, attempt_id, stream="stdout", offset=0, max_bytes=4096):
         raise ValueError("Invalid transcript stream, offset, or page size")
     path = directory(home, attempt_id) / ("stdout.jsonl" if stream == "stdout" else "stderr.log")
     if not path.exists():
-        return {"stream": stream, "text": "", "next_offset": offset, "eof": True,
-                "available": False}
+        return {
+            "stream": stream,
+            "text": "",
+            "next_offset": offset,
+            "eof": True,
+            "available": False,
+        }
     with path.open("rb") as source:
         size = os.fstat(source.fileno()).st_size
         if offset > size:
@@ -80,8 +85,13 @@ def transcript(home, attempt_id, stream="stdout", offset=0, max_bytes=4096):
     text = decoder.decode(data, final=offset + len(data) >= size)
     pending = len(decoder.getstate()[0])
     next_offset = offset + len(data) - pending
-    return {"stream": stream, "text": text, "next_offset": next_offset,
-            "eof": next_offset >= size, "available": True}
+    return {
+        "stream": stream,
+        "text": text,
+        "next_offset": next_offset,
+        "eof": next_offset >= size,
+        "available": True,
+    }
 
 
 def snapshot(workspace, backend):
@@ -211,7 +221,9 @@ def orchestrator_result(home, attempt):
         isinstance(parsed.get(key), list) and all(isinstance(item, str) for item in parsed[key])
         for key in fields
     )
-    summary = {key: [item[:400] for item in parsed[key][:8]] for key in fields} if structured else None
+    summary = (
+        {key: [item[:400] for item in parsed[key][:8]] for key in fields} if structured else None
+    )
     run_dir = directory(home, attempt["id"])
     output = {
         "attempt_id": attempt["id"],
