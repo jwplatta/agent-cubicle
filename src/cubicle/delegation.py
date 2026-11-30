@@ -1,5 +1,6 @@
 """Durable, graph-independent worker delegation."""
 
+import codecs
 import json
 import os
 import signal
@@ -59,6 +60,28 @@ def events(home, attempt_id, offset=0, limit=50):
                 break
             rows.append(json.loads(line))
         return {"events": rows, "next_offset": stream.tell()}
+
+
+def transcript(home, attempt_id, stream="stdout", offset=0, max_bytes=4096):
+    """Read a bounded page of the captured redacted native stream."""
+    if stream not in {"stdout", "stderr"} or offset < 0 or not 4 <= max_bytes <= 8192:
+        raise ValueError("Invalid transcript stream, offset, or page size")
+    path = directory(home, attempt_id) / ("stdout.jsonl" if stream == "stdout" else "stderr.log")
+    if not path.exists():
+        return {"stream": stream, "text": "", "next_offset": offset, "eof": True,
+                "available": False}
+    with path.open("rb") as source:
+        size = os.fstat(source.fileno()).st_size
+        if offset > size:
+            raise ValueError("Transcript offset exceeds available bytes")
+        source.seek(offset)
+        data = source.read(max_bytes)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = decoder.decode(data, final=offset + len(data) >= size)
+    pending = len(decoder.getstate()[0])
+    next_offset = offset + len(data) - pending
+    return {"stream": stream, "text": text, "next_offset": next_offset,
+            "eof": next_offset >= size, "available": True}
 
 
 def snapshot(workspace, backend):

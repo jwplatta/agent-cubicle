@@ -12,6 +12,31 @@ from cubicle import delegation, store
 from cubicle.agents import AgentConfig, Assignment
 
 
+def test_transcript_pages_preserve_unicode_and_allow_complete_review(tmp_path):
+    import uuid
+
+    attempt_id = str(uuid.uuid4())
+    run_dir = delegation.directory(tmp_path, attempt_id)
+    run_dir.mkdir(parents=True)
+    original = 'abc😀def\n' * 10
+    (run_dir / 'stdout.jsonl').write_text(original)
+    (run_dir / 'stderr.log').write_text('failure details')
+    offset, chunks = 0, []
+    while True:
+        page = delegation.transcript(tmp_path, attempt_id, offset=offset, max_bytes=5)
+        chunks.append(page['text'])
+        assert page['next_offset'] > offset
+        offset = page['next_offset']
+        if page['eof']:
+            break
+    assert ''.join(chunks) == original
+    assert delegation.transcript(tmp_path, attempt_id, 'stderr')['text'] == 'failure details'
+    with pytest.raises(ValueError):
+        delegation.transcript(tmp_path, attempt_id, stream='../context.json')
+    with pytest.raises(ValueError):
+        delegation.transcript(tmp_path, attempt_id, max_bytes=8193)
+
+
 def test_orchestrator_result_bounds_worker_text_and_keeps_evidence(tmp_path):
     import uuid
 

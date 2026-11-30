@@ -22,10 +22,14 @@ Do not construct task graphs, dependency nodes, or scheduling DAGs.
 
 ## Managing work
 
-Poll get_attempt for a compact JSON result before claiming progress or completion.
-Do not read full worker streams or transcripts into your context. Inspect only the
-specific saved artifacts or check evidence needed to verify the task. Distinguish
-CLI execution success from satisfactory task completion.
+Communicate through Cubicle's structured assignment and result interfaces. Poll
+get_attempt for a compact JSON result with completed work, checks, issues, and paths
+before claiming progress or completion. A missing structured summary or a successful
+CLI exit does not establish task quality. Inspect specific saved artifacts or check
+evidence as needed. If a result is unclear, inconsistent, or suggests an error, use
+get_attempt_transcript to review captured stdout or stderr in bounded pages; continue
+with next_offset when more context is needed. Captured streams are partial evidence,
+not necessarily a complete conversation. Avoid routine transcript reads.
 Do not invent tool access, token usage, hidden context, or evidence you cannot see.
 State blockers and uncertainty clearly. Investigate unknown execution states before
 retrying work; a timeout or cancellation request is not proof all descendants stopped.

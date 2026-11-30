@@ -95,6 +95,7 @@ def test_normal_orchestrator_tools_exclude_graph_and_judging(monkeypatch):
         "delegate_assignment",
         "get_orchestrator_session",
         "get_attempt_events",
+        "get_attempt_transcript",
         "add_node",
         "start_attempt_review",
         "record_attempt_evaluation",
@@ -110,7 +111,8 @@ def test_normal_orchestrator_tools_exclude_graph_and_judging(monkeypatch):
 
     monkeypatch.setattr(mcp_server, "mcp", Server())
     asyncio.run(mcp_server.configure_orchestrator_tools())
-    assert names == {"delegate_assignment", "get_orchestrator_session", "run_attempt_check"}
+    assert names == {"delegate_assignment", "get_orchestrator_session", "run_attempt_check",
+                     "get_attempt_transcript"}
 
 
 def test_human_rubric_is_shared_and_category_is_normalized(tmp_path):
